@@ -1,0 +1,9 @@
+# What the Flatpak may do, each with its reason. dev/flatpak.sh reads this, docs/steam-deck.md lists the same.
+--share=network                                the line to your other devices, in the home network
+--socket=wayland                               the window
+--socket=fallback-x11                          the window where there is no Wayland, as in the Deck's game mode
+--share=ipc                                    belongs to X11: without it drawing there is slow
+--device=dri                                   drawing with the graphics chip
+--filesystem=xdg-download                      received files go into Downloads; no other folder of yours can be read or written
+--talk-name=org.mpris.MediaPlayer2.*           pause and play, only when you let a phone control this PC
+--system-talk-name=org.freedesktop.login1      sleep, lock, turn off, and the brightness of a built-in screen; also only when you allow it

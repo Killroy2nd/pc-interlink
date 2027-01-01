@@ -52,13 +52,13 @@ Fingerprint (32 bytes) and secret (16 random bytes) are base64url without paddin
 
 | Step | Message | Fields | Meaning |
 |---|---|---|---|
-| 1, guest | `pair_start` | `secret`, `v`, `name`, `kind`, `pic`, `port` | after checking the host's fingerprint against the code; the rest as in `hello` |
-| 2, host | `pair_commit` | `c` | the host has made 32 random bytes B; c = SHA-256("pcinterlink commit" ‖ B) |
+| 1, guest | `pair_start` | `secret`, `near`, `v`, `name`, `kind`, `pic`, `port` | after checking the host's fingerprint against the code; the rest as in `hello`. Either `secret` or `near`: true, see [Two PCs](#two-pcs) |
+| 2, host | `pair_commit` | `c`, `name`, `kind` | the host has made 32 random bytes B; c = SHA-256("pcinterlink commit" ‖ B). `name` and `kind` only with `near` |
 | 3, guest | `pair_nonce` | `n` | 32 random bytes A |
 | 4, host | `pair_reveal` | `n` | B; the guest checks it against c and stops if it is wrong |
 | 5, both | `pair_ok` | | a person said that the words are the same |
 | 6, host | `pair_done` | | both said yes and the host has stored the guest; now the guest stores the host |
-| any, both | `pair_no` | `why` | over: `wrong_code`, `no_code`, `refused`, `too_late`, `silent`, `busy`, `bad`, `lost` |
+| any, both | `pair_no` | `why` | over: `wrong_code`, `no_code`, `refused`, `too_late`, `silent`, `busy`, `bad`, `lost`, `not_open` |
 
 After step 4 both show three words. They are the first three bytes of
 
@@ -69,6 +69,19 @@ each byte picking a line (from 0) of `protocol/words.txt`. Each step has 10 seco
 Because B is fixed before A is known, somebody in between cannot search for fitting words; one blind try succeeds once in 16 777 216. This is the known "commit, then compare" method, as in Bluetooth's numeric comparison. It matters most when the code came through a web page; scanned straight from the screen, the fingerprint in it already settles who the host is. Nobody from outside has reviewed this yet.
 
 The connection ends after pairing. The normal line is a new one. A known device that calls may see the host's `hello` before `pair_commit`; it skips it.
+
+### Two PCs
+
+Between two PCs (or a PC and a Steam Deck) nobody has a camera. Both open the page for it, and only while it is open
+
+- the device announces the mDNS service `_pcinterlink-new._tcp` with `v=1`, `f` (its fingerprint, base64url), `n` (its name) and `k` (`pc` or `deck`), and lists others that do;
+- it takes a `pair_start` with `near`: true instead of a `secret`. Otherwise the answer is `pair_no` with `not_open`. The page closes by itself after ten minutes, and with its window.
+
+The steps are those above, with the same values. Instead of three words both show the same 24 bits as a number: the first three bytes of that SHA-256, big endian, as eight decimal digits with zeros in front, in two groups of four. So a blind try has the same single chance in 16 777 216.
+
+**Here the number is all there is.** Names and fingerprints in mDNS can be made up by anybody in the network, and there is no secret. That is why both people must compare and say yes, and why a PC asks nobody while the page is closed.
+
+If mDNS does not get through, the address can be typed. The page shows it as eight signs of `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (five bits each, highest first): the IPv4 address (32 bits), the port minus 47110 (4 bits, 0 to 9), and a check against slips (4 bits). With the bytes of the address d0 to d3, the check is the sum over i of (di mod 16)·(2i+1) + (di div 16)·(2i+3), plus 7 times the port's digit, modulo 16. Small letters, spaces and dashes do not matter; O is read as 0, I and L as 1. A plain `address:port` works too. The caller then does not know the fingerprint beforehand and takes the certificate that answers; the number, made from both fingerprints, settles whether it is the right one. This is the only case in which a caller does so.
 
 ## Start and end of a line
 
@@ -164,7 +177,7 @@ The PC has two switches for each device, `control` and `power`, both off at firs
 
 ## Finding each other
 
-Last known addresses first. Then mDNS, service `_pcinterlink._tcp`; the instance name is the first 8 bytes, as 16 hex digits, of SHA-256("pcinterlink tag" ‖ fingerprint), with the text entry `v=1`. Only devices that already know the fingerprint can tell whose it is. An address found this way is only a hint: the fingerprint is checked as always. After a break the first new try comes after about a second, then less and less often, at most a minute apart.
+Last known addresses first. Then mDNS, service `_pcinterlink._tcp`; the instance name is the first 8 bytes, as 16 hex digits, of SHA-256("pcinterlink tag" ‖ fingerprint), with the text entry `v=1`. Only devices that already know the fingerprint can tell whose it is. An address found this way is only a hint: the fingerprint is checked as always. (A second service exists only while a page is open, see [Two PCs](#two-pcs).) A PC that notices that it slept asks on every line at once whether it still lives, and calls again where there is none. After a break the first new try comes after about a second, then less and less often, at most a minute apart.
 
 ## Versions, and older programs
 
@@ -180,4 +193,4 @@ This is the first version and there has been no second one yet, so the rules bel
 
 ## Values to check another program against
 
-With host fingerprint 32 × `01`, guest fingerprint 32 × `02`, B = 32 × `03`, A = 32 × `04`, the words are those in `protocol/words.check`.
+With host fingerprint 32 × `01`, guest fingerprint 32 × `02`, B = 32 × `03`, A = 32 × `04`, the words are those in `protocol/words.check` and the number the one in `protocol/number.check`. The address 10.9.0.1 with port 47110 is `184G 008C`.

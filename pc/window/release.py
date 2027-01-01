@@ -8,6 +8,7 @@ swap()    put it in place; the old one is kept until the new window has come up 
 What is fetched counts as untrusted until all checks are through: only https, only GitHub's own hosts, limits on
 every size, nothing that leads out of its folder. The checksums come from the same place as the files: they find
 damage, not a stolen GitHub account. On the phone Android compares the signature on top of that."""
+import place as where
 import gzip, hashlib, http.client, json, os, platform, re, shutil, signal, socket, struct, subprocess, sys, tarfile, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 
 API = 'https://api.github.com/repos/Killroy2nd/pc-interlink/releases/latest'
@@ -139,6 +140,7 @@ def place():
 
 def why_not():
     """Why this copy cannot renew itself, or None."""
+    if where.FLATPAK: return 'This is a Flatpak: a newer version is put over it by installing the newer file, pc-interlink.flatpak. Devices and settings stay.'
     a = place()
     if not a: return 'This copy runs straight from its source. Renew it there: git pull, then ./install.sh.'
     if os.path.exists(os.path.dirname(a) + '/HOLD'): return 'The file out/HOLD keeps this copy as it is.'

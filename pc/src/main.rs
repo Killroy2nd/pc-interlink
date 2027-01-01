@@ -3,7 +3,7 @@
 //! this user can open: one JSON object per line, both ways.
 use pcinterlink::hub::{Config, Hub, Timing};
 use pcinterlink::identity::Fp;
-use pcinterlink::{app, code::Code};
+use pcinterlink::{app, code::Code, near};
 use serde_json::{Value, json};
 use std::io;
 use std::path::PathBuf;
@@ -27,6 +27,9 @@ static QUIT: Notify = Notify::const_new();
 fn main() -> io::Result<()> {
     let home = PathBuf::from(env("HOME").unwrap_or("/".into()));
     let base = |k, or: &str| env(k).map(PathBuf::from).unwrap_or_else(|| home.join(or));
+    // Valve's names for its two models
+    let board = std::fs::read_to_string("/sys/devices/virtual/dmi/id/board_name").unwrap_or_default();
+    let deck = ["Jupiter", "Galileo"].contains(&board.trim());
     let mut cfg = Config {
         dir: base("XDG_DATA_HOME", ".local/share").join(app("id")),
         downloads: home.join("Downloads"),
@@ -34,8 +37,8 @@ fn main() -> io::Result<()> {
         // a PC has power enough to try often, so the phone need not
         timing: Timing { back_max: Duration::from_secs(10), ..Timing::default() },
         mdns: true,
-        name: "My PC".into(),
-        kind: "pc".into(),
+        name: if deck { "Steam Deck" } else { "My PC" }.into(),
+        kind: if deck { "deck" } else { "pc" }.into(),
     };
     let mut socket = base("XDG_RUNTIME_DIR", ".cache").join(format!("{}.sock", app("id")));
     let mut a = std::env::args().skip(1);
@@ -105,7 +108,9 @@ async fn window(hub: Arc<Hub>, c: UnixStream) {
     struct Looking(Arc<Hub>);
     impl Drop for Looking {
         fn drop(&mut self) {
-            self.0.watchers.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            if self.0.watchers.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                self.0.open_near(false) // the window is gone, and its page with it
+            }
         }
     }
     let mut looking = None;
@@ -153,6 +158,28 @@ async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
         ("invite", _) => json!({"code": hub.open_invite()}),
         ("uninvite", _) => {
             hub.close_invite();
+            json!(true)
+        }
+        // the page for linking another PC is open, or closed again
+        ("near", _) => {
+            hub.open_near(v["on"] == true);
+            if v["on"] != true {
+                hub.answer(false);
+            }
+            json!(true)
+        }
+        // one of the PCs in that list, or what the other one shows: "code"
+        ("join_near", _) => {
+            let p = Fp::parse(text("fp"));
+            let at = match p {
+                Some(p) => hub.near_at(p),
+                None => near::parse_short(text("code")).into_iter().collect(),
+            };
+            if at.is_empty() {
+                return error("code".into());
+            }
+            let hub = hub.clone();
+            tokio::spawn(async move { hub.join_near(p, at).await });
             json!(true)
         }
         ("answer", _) => json!(hub.answer(v["yes"] == true)),

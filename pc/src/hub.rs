@@ -165,6 +165,7 @@ pub struct Hub {
     peers: Mutex<HashMap<Fp, Arc<PeerRt>>>,
     pub invite: Mutex<Option<Invite>>,
     pub answer: Mutex<Option<mpsc::Sender<bool>>>,
+    pub near: crate::near::Near,
     events: broadcast::Sender<Value>,
     serial: AtomicU64,
     /// open windows: somebody is looking, so a dead line should show soon
@@ -242,6 +243,7 @@ impl Hub {
             peers: Default::default(),
             invite: Default::default(),
             answer: Default::default(),
+            near: Default::default(),
             events: broadcast::channel(4096).0,
             serial: AtomicU64::new(1),
             watchers: AtomicU64::new(0),
@@ -259,6 +261,8 @@ impl Hub {
         }
         let h = hub.clone();
         tokio::spawn(async move { h.watch_hours().await });
+        let h = hub.clone();
+        tokio::spawn(async move { watch_sleep(h).await });
         if hub.cfg.mdns
             && let Err(e) = finder::start(&hub)
         {
@@ -406,6 +410,18 @@ impl Hub {
             self.nudge(p)
         }
     }
+    /// The PC slept: nobody knows yet which lines still live, so ask now and not after the usual time.
+    /// What a person turned off stays off.
+    fn woke(&self) {
+        for p in self.paired() {
+            let rt = self.rt(p);
+            match self.live(p) {
+                Some(l) => l.probe.notify_one(),
+                None if rt.why.lock().unwrap().as_ref().is_some_and(|w| w.rest()) => {}
+                None => rt.change.notify_one(),
+            }
+        }
+    }
     pub fn found(&self, p: Fp, at: Vec<SocketAddr>) {
         let rt = self.rt(p);
         let mut f = rt.found.lock().unwrap();
@@ -504,8 +520,23 @@ impl Hub {
     pub async fn join(self: &Arc<Self>, c: Code) -> bool {
         let mut why = "unreachable";
         for a in c.sockets() {
-            match self.call(a, c.fp).await {
-                Ok((r, w)) => return pairing::guest(self, c.fp, a, c.secret, r, w).await,
+            match self.call(a, Some(c.fp)).await {
+                Ok((_, r, w)) => return pairing::guest(self, c.fp, a, Some(c.secret), r, w).await,
+                Err(Lost::Stranger) => why = "stranger",
+                Err(_) => {}
+            }
+        }
+        self.event(json!({"ev": "pair", "step": "failed", "why": why}));
+        false
+    }
+    /// A PC from the list, or the address somebody typed. Without a fingerprint to expect, whoever
+    /// answers there is taken: the number on both screens hangs on both fingerprints and decides.
+    pub async fn join_near(self: &Arc<Self>, p: Option<Fp>, at: Vec<SocketAddr>) -> bool {
+        let mut why = "unreachable";
+        for a in at {
+            match self.call(a, p).await {
+                Ok((fp, _, _)) if fp == self.me.fp => why = "myself",
+                Ok((fp, r, w)) => return pairing::guest(self, fp, a, None, r, w).await,
                 Err(Lost::Stranger) => why = "stranger",
                 Err(_) => {}
             }
@@ -530,8 +561,8 @@ impl Hub {
     async fn call(
         &self,
         a: SocketAddr,
-        p: Fp,
-    ) -> Result<(Reader<impl tokio::io::AsyncRead + Unpin + Send + use<>>, impl AsyncWrite + Unpin + Send + use<>), Lost> {
+        p: Option<Fp>,
+    ) -> Result<(Fp, Reader<impl tokio::io::AsyncRead + Unpin + Send + use<>>, impl AsyncWrite + Unpin + Send + use<>), Lost> {
         let tcp = timeout(self.cfg.timing.connect, TcpStream::connect(a))
             .await
             .map_err(|_| Lost::Unreachable)?
@@ -545,8 +576,9 @@ impl Hub {
                 _ => Lost::Closed,
             }
         })?;
+        let fp = tls.get_ref().1.peer_certificates().and_then(|c| c.first()).map(|c| Fp::of(c)).ok_or(Lost::Bad)?;
         let (r, w) = tokio::io::split(tls);
-        Ok((Reader::stranger(r), w))
+        Ok((fp, Reader::stranger(r), w))
     }
 
     // ---- files ----
@@ -693,8 +725,9 @@ impl Hub {
                 "folder": p.folder.clone().unwrap_or_else(|| self.cfg.downloads.join(names::clean(&p.name))), "addrs": p.addrs})
         }).collect();
         let unsaved = self.store.lock().unwrap().unsaved;
+        let near = self.near_status();
         self.look(|s| json!({"version": crate::app("version"), "phone_app": s.phone_app.as_ref().map(|a| &a.version), "me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
-            "peers": peers, "outs": s.outs, "ins": s.ins, "past": s.past, "log": s.log, "unsaved": unsaved, "remote": self.remote_status()}))
+            "peers": peers, "outs": s.outs, "ins": s.ins, "past": s.past, "log": s.log, "unsaved": unsaved, "near": near, "remote": self.remote_status()}))
     }
 }
 
@@ -825,8 +858,8 @@ async fn call_loop(hub: Arc<Hub>, p: Fp) {
             if hub.live(p).is_some() {
                 break;
             }
-            match hub.call(a, p).await {
-                Ok((r, mut w)) => {
+            match hub.call(a, Some(p)).await {
+                Ok((_, r, mut w)) => {
                     if write_msg(&mut w, &hub.hello_for(p)).await.is_err() {
                         continue;
                     }
@@ -861,6 +894,30 @@ async fn call_loop(hub: Arc<Hub>, p: Fp) {
         tokio::select! {
             _ = tokio::time::sleep(wait) => back = (back * 2).min(t.back_max),
             _ = rt.change.notified() => back = t.back,
+        }
+    }
+}
+
+/// Time that also runs while the PC sleeps; the timers of a program stand still then.
+fn with_sleep() -> Duration {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
+/// Much more time went by than we waited: it was asleep. Right after waking the network is often
+/// not back yet, so ask again a little later.
+async fn watch_sleep(hub: Arc<Hub>) {
+    const STEP: Duration = Duration::from_secs(2);
+    let (mut last, mut again) = (with_sleep(), 0);
+    loop {
+        tokio::time::sleep(STEP).await;
+        let now = with_sleep();
+        if now.saturating_sub(last) > STEP + Duration::from_secs(4) {
+            again = 5
+        }
+        last = now;
+        if again > 0 {
+            again -= 1;
+            hub.woke();
         }
     }
 }

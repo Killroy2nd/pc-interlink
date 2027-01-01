@@ -85,8 +85,9 @@ impl Identity {
         Ok(c)
     }
 
-    /// For calling a device whose fingerprint is known.
-    pub fn client(&self, expect: Fp) -> Result<ClientConfig, Error> {
+    /// For calling a device whose fingerprint is known. None: only for pairing with an address that
+    /// somebody typed; who answers is then settled by the number on both screens.
+    pub fn client(&self, expect: Option<Fp>) -> Result<ClientConfig, Error> {
         let p = provider();
         let mut c = ClientConfig::builder_with_provider(p.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -122,9 +123,9 @@ pub fn write_private(to: &Path, data: &[u8]) -> io::Result<()> {
 #[derive(Debug)]
 struct Anyone(Arc<CryptoProvider>);
 
-/// The calling side: exactly one certificate is right.
+/// The calling side: exactly one certificate is right (None: see `client`).
 #[derive(Debug)]
-struct Only(Fp, Arc<CryptoProvider>);
+struct Only(Option<Fp>, Arc<CryptoProvider>);
 
 fn no_tls12() -> Result<HandshakeSignatureValid, Error> {
     Err(Error::General("only TLS 1.3".into()))
@@ -172,7 +173,7 @@ impl ServerCertVerifier for Only {
         _: &[u8],
         _: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if Fp::of(c) == self.0 {
+        if self.0.is_none_or(|f| f == Fp::of(c)) {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure))

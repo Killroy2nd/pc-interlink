@@ -28,8 +28,8 @@ def rgba(k):
 
 def theme(name):
     now.clear(); now.update(THEMES[name])
-    # the toolkit must know it too: otherwise cards and dialogs take their text colour from the desktop (black on dark, white on white)
-    if Gdk.Display.get_default(): Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK if name == 'dark' else Adw.ColorScheme.FORCE_LIGHT)
+    # the system's own parts follow our choice, not the desktop's: otherwise black letters on dark cards
+    if Gdk.Display.get_default(): Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT if name == 'light' else Adw.ColorScheme.FORCE_DARK)
     names = {'dark': None, 'edge': None, 'badbg': 'bad-bg'}
     v = ' '.join(f'--{names.get(k, k)}: {c};' for k, c in now.items() if names.get(k, k))
     _css.load_from_string(f':root {{ {v} --on-rope: #1d1400; }}\n' + open(HERE + '/style.css').read())

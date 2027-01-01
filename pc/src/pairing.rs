@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Getting to know each other: secret from the QR code, then three words on both screens.
+//! Between two PCs (near.rs) there is no secret, and a number instead of the words.
 use crate::frame::{Frame, Reader, bye};
 use crate::hub::{Hub, MAX_WAIT_PERSON, write_msg};
 use crate::identity::Fp;
@@ -36,9 +37,8 @@ pub fn commit(b: &[u8]) -> String {
     hex::encode(Sha256::new().chain_update(b"pcinterlink commit").chain_update(b).finalize())
 }
 
-pub fn words(host: Fp, guest: Fp, b: &[u8], a: &[u8]) -> [&'static str; 3] {
-    let list: Vec<&str> = include_str!("../../protocol/words.txt").lines().collect();
-    debug_assert_eq!(list.len(), 256);
+/// The 24 bits that people compare, as words or as a number.
+fn compare(host: Fp, guest: Fp, b: &[u8], a: &[u8]) -> [u8; 3] {
     let h = Sha256::new()
         .chain_update(b"pcinterlink words")
         .chain_update(host.0)
@@ -46,7 +46,18 @@ pub fn words(host: Fp, guest: Fp, b: &[u8], a: &[u8]) -> [&'static str; 3] {
         .chain_update(b)
         .chain_update(a)
         .finalize();
-    [list[h[0] as usize], list[h[1] as usize], list[h[2] as usize]]
+    [h[0], h[1], h[2]]
+}
+pub fn words(host: Fp, guest: Fp, b: &[u8], a: &[u8]) -> [&'static str; 3] {
+    let list: Vec<&str> = include_str!("../../protocol/words.txt").lines().collect();
+    debug_assert_eq!(list.len(), 256);
+    compare(host, guest, b, a).map(|i| list[i as usize])
+}
+/// The same 24 bits as eight digits, nothing is lost: as strong as the words.
+pub fn number(host: Fp, guest: Fp, b: &[u8], a: &[u8]) -> String {
+    let [x, y, z] = compare(host, guest, b, a);
+    let n = format!("{:08}", u32::from_be_bytes([0, x, y, z]));
+    format!("{} {}", &n[..4], &n[4..])
 }
 
 fn no(why: &str) -> io::Error {
@@ -130,8 +141,11 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let near = start["near"] == true;
     let given = start["secret"].as_str().and_then(|s| hex::decode(s).ok()).unwrap_or_default();
-    let refusal = {
+    let refusal = if near {
+        (!hub.near_open()).then_some("not_open")
+    } else {
         let mut p = hub.invite.lock().unwrap();
         match p.as_mut() {
             Some(i) if i.until > Instant::now() => {
@@ -157,10 +171,13 @@ where
     let res = async {
         let mut answers = hub.ask_person()?;
         let b: [u8; 32] = random();
-        write_msg(&mut w, &json!({"t": "pair_commit", "c": commit(&b)})).await?;
+        // the guest may have typed an address and does not know who this is
+        let c = if near { hub.look(|s| json!({"t": "pair_commit", "c": commit(&b), "name": s.name, "kind": s.kind})) } else { json!({"t": "pair_commit", "c": commit(&b)}) };
+        write_msg(&mut w, &c).await?;
         let a = nonce(&expect(&mut r, "pair_nonce").await?)?;
         write_msg(&mut w, &json!({"t": "pair_reveal", "n": hex::encode(b)})).await?;
-        hub.event(json!({"ev": "pair", "step": "words", "name": peer.name, "words": words(hub.me.fp, guest, &b, &a)}));
+        let n = near.then(|| number(hub.me.fp, guest, &b, &a));
+        hub.event(json!({"ev": "pair", "step": "words", "name": peer.name, "words": words(hub.me.fp, guest, &b, &a), "number": n}));
         both_yes(&mut r, &mut w, &mut answers, false).await?;
         hub.add_peer(peer.clone());
         write_msg(&mut w, &json!({"t": "pair_done"})).await
@@ -169,8 +186,8 @@ where
     finish(hub, res, guest, &mut w).await;
 }
 
-/// The side that scanned the code.
-pub async fn guest<R, W>(hub: &Arc<Hub>, host: Fp, at: SocketAddr, secret: [u8; 16], mut r: Reader<R>, mut w: W) -> bool
+/// The side that scanned the code, or picked a PC (no secret).
+pub async fn guest<R, W>(hub: &Arc<Hub>, host: Fp, at: SocketAddr, secret: Option<[u8; 16]>, mut r: Reader<R>, mut w: W) -> bool
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -179,7 +196,10 @@ where
         let mut answers = hub.ask_person()?;
         let mut hello = hub.hello();
         hello["t"] = "pair_start".into();
-        hello["secret"] = hex::encode(secret).into();
+        match secret {
+            Some(s) => hello["secret"] = hex::encode(s).into(),
+            None => hello["near"] = true.into(),
+        }
         write_msg(&mut w, &hello).await?;
         let c = expect(&mut r, "pair_commit").await?;
         let a: [u8; 32] = random();
@@ -188,11 +208,12 @@ where
         if c["c"] != commit(&b) {
             return Err(no("bad"));
         }
-        hub.event(json!({"ev": "pair", "step": "words", "words": words(host, hub.me.fp, &b, &a)}));
+        let n = secret.is_none().then(|| number(host, hub.me.fp, &b, &a));
+        let mut p = peer_from(&c, host, None); // named again by the first hello
+        hub.event(json!({"ev": "pair", "step": "words", "name": p.name, "words": words(host, hub.me.fp, &b, &a), "number": n}));
         both_yes(&mut r, &mut w, &mut answers, true).await?;
-        let mut p = peer_from(&Value::Null, host, None);
         p.addrs = vec![at.to_string()];
-        hub.add_peer(p); // its name comes with the first hello
+        hub.add_peer(p);
         Ok(())
     }
     .await;
@@ -225,6 +246,10 @@ mod tests {
         let w = words(a, b, &[3; 32], &[4; 32]);
         // the same values stand in the phone's test: both must agree
         assert_eq!(w.join(" "), include_str!("../../protocol/words.check").trim());
+        let n = number(a, b, &[3; 32], &[4; 32]);
+        assert_eq!(n, include_str!("../../protocol/number.check").trim());
+        let bits: Vec<usize> = w.iter().map(|w| include_str!("../../protocol/words.txt").lines().position(|l| l == *w).unwrap()).collect();
+        assert_eq!(n.replace(' ', "").parse::<usize>().unwrap(), bits[0] << 16 | bits[1] << 8 | bits[2]);
         for other in [
             words(b, a, &[3; 32], &[4; 32]),
             words(a, b, &[4; 32], &[3; 32]),

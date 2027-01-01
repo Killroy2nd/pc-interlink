@@ -78,6 +78,32 @@ Open PC Interlink on the PC and follow it, or take [the first ten minutes](docs/
 
 If your PC has a firewall, it must let in TCP port 47110 from your home network, and UDP port 5353 (mDNS) for finding each other. Handing over the app by QR code uses a random TCP port while that page is open.
 
+### Steam Deck, or any PC with Flatpak
+
+**Never tried on a real Steam Deck yet.** So far it has only run on a PC, with a Deck-sized screen and a pretend desktop.
+
+Put `pc-interlink.flatpak` into Downloads (from the releases, or make it with `dev/flatpak.sh`), then in Konsole:
+
+```
+flatpak install --user ~/Downloads/pc-interlink.flatpak
+```
+
+It needs no password. The first time it also fetches the GNOME runtime 51 from Flathub, about 435 MB, unless another app brought it. Every step with pictures, and what does not work in it: [docs/steam-deck.md](docs/steam-deck.md).
+
+| What it may do | Why |
+|---|---|
+| Network | the line to your other devices |
+| Window (Wayland; X11 only where there is no Wayland), graphics chip | showing and drawing the window |
+| The folder Downloads | received files; it sees no other folder |
+| Media players | pause and play from a phone, only after you allowed it |
+| The system's power service (logind) | lock, sleep, turn off, brightness of a built-in screen, only after you allowed it |
+
+Not allowed, and so not working: the volume of the whole device, the brightness of an outside monitor, updating itself.
+
+### Another PC or a Steam Deck
+
+On both: *Add a device*, *Another PC or Steam Deck*. Each shows the other one in a list; press the name on one of them, compare the number on both screens, say yes on both. If the list stays empty, type the short code of the other one. Files and copied text then go both ways; messages, notifications and the remote need a phone.
+
 ## For launchers and scripts
 
 - **Open a page:** `python3 pc/window/app.py --open PAGE` with `home`, `files`, `messages`, `remote`, `connection` or `settings`. If the window is open already, that one shows the page. It only shows: nothing is sent, started or confirmed this way, and an unknown page is `home`.
@@ -106,7 +132,7 @@ No location, no access to all your files.
 Only connections between your own devices, in your own network, with one exception: the look for updates at GitHub, if you ask for it. Nothing goes to the makers of this app.
 
 - **Between phone and PC:** one TCP connection, TLS 1.3 only. Inside it: names of the devices, battery level, the files you send, and, if switched on, notifications, text messages and remote orders.
-- **To find each other:** mDNS, readable by everybody in the same network. It carries a tag made from the device's certificate, its address and port; no names.
+- **To find each other:** mDNS, readable by everybody in the same network. It carries a tag made from the device's certificate, its address and port; no names. The one exception: while the page "Another PC or Steam Deck" is open, for ten minutes at most, a PC also tells its name and kind, so that it can be pressed on the other one.
 - **Handing over the app:** while its page is open, the PC offers the APK at a secret address over plain HTTP, because phones refuse self-made certificates. In a network you do not trust, use a cable instead.
 
 - **Looking for updates:** only when you press the button, or once a day if you switch that on (off at first). It asks the page of this project's releases on GitHub over HTTPS. Nothing about you or your devices is sent, but GitHub sees your network's address, as with every web page.
@@ -121,7 +147,7 @@ Every device makes its own key and certificate (P-256). A device *is* the SHA-25
 2. The phone connects, checks the fingerprint and shows the secret.
 3. Both show three words, worked out from both fingerprints and two random numbers that were fixed before they were shown. If the words are the same, nobody sits in between. You say yes on both sides.
 
-After that both sides check each other's certificate on every connection, and strangers are turned away. The TLS comes from rustls with aws-lc on the PC and from Android itself on the phone; there is no home-made cipher. The order of steps for the three words is the known "commit, then compare" method, put together here from SHA-256. **Nobody from outside has reviewed it yet.** Every message is written down in [docs/protocol.md](docs/protocol.md).
+After that both sides check each other's certificate on every connection, and strangers are turned away. The TLS comes from rustls with aws-lc on the PC and from Android itself on the phone; there is no home-made cipher. The order of steps for the three words (between two PCs: the number) is the known "commit, then compare" method, put together here from SHA-256. **Nobody from outside has reviewed it yet.** Every message is written down in [docs/protocol.md](docs/protocol.md).
 
 The PC checks the switches for remote and power itself. A phone can only name one of a fixed list of things; there is no way to send a command.
 
@@ -133,7 +159,7 @@ The PC checks the switches for remote and power itself. A phone can only name on
 - No clipboard that follows by itself, no connection from outside your home.
 - Android hides some notifications, such as one-time codes, from apps like this one.
 - Some phone makers stop background apps whatever the settings say.
-- The PC program is built and tested on x86-64 only. No Flatpak yet, not on F-Droid, no Windows version.
+- The PC program is built and tested on x86-64 only. The Flatpak has run on one PC with a pretend desktop, **never on a real Steam Deck**; it is on no store. Not on F-Droid, no Windows version.
 
 ## Updates
 
@@ -158,7 +184,7 @@ What KDE Connect's public pages say, read on 1 January 2027, beside what is here
 | Shared clipboard | yes, with steps of its own for automatic syncing on Android 10 and newer [3] | only by pressing a button |
 | Browsing the phone's files, presentation remote, Bluetooth, use over a VPN | yes [2] [3] | no |
 | Commands on the PC | yes, your own ones, also to shut down or lock [2] [4] | no; lock, sleep, restart and turn off are built in |
-| Pairing | find each other in the network, ask, accept [3] | scan a QR code, compare three words |
+| Pairing | find each other in the network, ask, accept [3] | scan a QR code and compare three words; PC with PC: find each other, compare a number |
 | Encryption | TLS [2] | TLS 1.3 |
 | Licence | GPL 2 and GPL 3 [2] | GPL-3.0-or-later |
 
@@ -178,6 +204,8 @@ dev/app-test.sh                              # the phone app in a pretend Androi
 dev/hard.sh                                  # PC with PC: cut lines, sleep, full disks, liars
 dev/hard.sh --phone                          # the phone's code with the PC program
 dev/window.sh                                # the PC window, used like a person would
+dev/run.sh python3 tests/deck.py             # the same on a screen like a Steam Deck's, linking two PCs
+dev/flatpak.sh && dev/run.sh python3 tests/flatpak.py   # the Flatpak, installed for a made-up person (needs the GNOME runtime 51)
 dev/all.sh                                   # all of it, then the APKs and the menu entry
 ```
 
@@ -199,7 +227,6 @@ The name and id of the app stand in `app.conf`.
 ## How this was made
 
 The code, the design and this text were written by an AI, Claude by Anthropic, directed by a person who decided what it should be; it was not written by hand. Judge it accordingly, and look before you trust it. Reports of faults are welcome.
-
 
 ## Licence
 

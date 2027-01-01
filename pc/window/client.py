@@ -2,6 +2,7 @@
 """The window's side of the local socket: one JSON object per line, both ways. Starts the background program if it is not there."""
 import json, os, signal, subprocess, time
 from gi.repository import Gio, GLib
+import place
 
 
 class Client:
@@ -82,7 +83,9 @@ class Client:
             if c.get_unix_user() == os.getuid() and os.path.basename(os.readlink(f'/proc/{pid}/exe')).split(' ')[0] == 'pcinterlinkd':
                 if self.ended is None: os.kill(pid, signal.SIGTERM)
                 self.ended = pid
-        except (GLib.Error, OSError) as e: print('the older background program stays:', e)
+        except (GLib.Error, OSError) as e:
+            if place.FLATPAK and self.ended is None: self.ended = -1; self.ask('quit')  # started by an earlier window in walls of its own: not ours to stop, but it listens
+            else: print('the older background program stays:', e)
         return False
 
     def close(self, leave_running):

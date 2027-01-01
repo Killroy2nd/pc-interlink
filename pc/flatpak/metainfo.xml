@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@ID@</id>
+  <name>@NAME@</name>
+  <summary>Your phone and your PCs, on one line</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.killroy2nd"><name>Killroy2nd</name></developer>
+  <description>
+    <p>Sends files and copied text between your phone, your PC and your Steam Deck, straight through your home network. No account, no server in between.</p>
+    <p>With an Android phone it also shows messages and notifications on the PC, and the phone can be the remote.</p>
+  </description>
+  <launchable type="desktop-id">@ID@.desktop</launchable>
+  <url type="homepage">https://github.com/Killroy2nd/pc-interlink</url>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

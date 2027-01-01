@@ -12,6 +12,10 @@ GLIBC=2.39 # the newest the program may ask for. GTK 4.16, which the window need
 [ "$(uname -m)" = x86_64 ] || { echo "only on x86-64"; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "first commit what is changed here"; exit 1; }
 command -v objdump > /dev/null || { echo "needs objdump (binutils)"; exit 1; }
+if [ -n "$PCINTERLINK_KEY_FILE" ]; then
+  [ -f "$PCINTERLINK_KEY_FILE" ] || { echo "PCINTERLINK_KEY_FILE names no file"; exit 1; }
+  (. "$R/dev/java.sh"; command -v "${JAVA_HOME:+$JAVA_HOME/bin/}javac" > /dev/null) || { echo "the phone app needs a full JDK 21, with javac. Only the part that runs Java is here, or none. Fedora: sudo dnf install java-21-openjdk-devel. Or set JAVA_HOME to a JDK 21"; exit 1; }
+fi
 python3 dev/app-version.py; V=$(sed -n 's/^version=//p' app.conf); NAME=pc-interlink-linux-x86_64
 O=$R/out/release; T=$O/build; P=$O/$NAME; S=$O/src; rm -rf "$P" "$S"; mkdir -p "$P" "$S"
 git archive HEAD | tar -x -C "$S" # exactly the commit, whatever happens in the work folder meanwhile
@@ -28,6 +32,7 @@ cp "$B" "$P/pc/window/pcinterlinkd"
 echo "PC Interlink $V, finished program for x86-64. Needs glibc $N or newer and GTK 4.16 or newer.
 Made from commit $(git rev-parse --short HEAD). Start ./install.sh" > "$P/PACKAGE.txt"
 # the licences ask that their texts come along
+"$R/dev/run.sh" cargo fetch --locked --manifest-path "$S/pc/Cargo.toml" # also the parts only the tests need: the list below reads them all
 "$R/dev/run.sh" cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-unknown-linux-gnu --manifest-path "$S/pc/Cargo.toml" | python3 -I -c '
 import glob, json, os, re, sys
 m = json.load(sys.stdin); nodes = {n["id"]: n for n in m["resolve"]["nodes"]}; seen = set(); todo = [m["resolve"]["root"]]
@@ -50,11 +55,12 @@ sed -Ei 's#(\]\(|src=")(\.\./)?pictures/#\1https://github.com/Killroy2nd/pc-inte
 # our own files were checked when they were published; the addresses in the licence texts belong to their authors and stay
 if grep -rqF -e "$HOME" -e "$(readlink -f "$HOME")" "$P"; then echo "folders of this PC are in the package"; exit 1; fi
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$O" -c "$NAME" | gzip -n9 > "$P.tar.gz"
-rm -rf "$P" "$S"; cd "$O"; rm -f pc-interlink.apk SHA256SUMS; FILES=$NAME.tar.gz
+rm -rf "$P" "$S"; cd "$O"; rm -f pc-interlink.apk pc-interlink.flatpak SHA256SUMS; FILES=$NAME.tar.gz
 if [ -n "$PCINTERLINK_KEY_FILE" ]; then
   "$R/dev/gradle.sh" :app:assembleTrial > "$O/apk.txt" 2>&1 || { echo "the phone app was not built, see out/release/apk.txt"; exit 1; }
   cp "$R/phone/app/build/outputs/apk/trial/app-trial.apk" pc-interlink.apk; FILES="$FILES pc-interlink.apk"
   [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True; import release; print(release.look_in("pc-interlink.apk")["version"])' "$R/pc/window")" = "$V" ] || { echo "the phone app has another version"; exit 1; }
 else echo "no key given: without the phone app"; fi
+if command -v flatpak appstreamcli desktop-file-validate magick > /dev/null; then "$R/dev/flatpak.sh" --release > "$O/flatpak.txt" 2>&1 || { echo "the Flatpak was not made, see out/release/flatpak.txt"; exit 1; }; FILES="$FILES pc-interlink.flatpak"; else echo "without the Flatpak: flatpak, appstreamcli, desktop-file-validate and magick are needed"; fi
 sha256sum $FILES | tee SHA256SUMS; ls -l $FILES
 echo "needs glibc $N. Not uploaded: a release is made by hand."

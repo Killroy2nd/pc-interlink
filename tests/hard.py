@@ -147,6 +147,88 @@ def pairing_refused():
     assert go(code)['why'] == 'stranger'
 
 
+# ------------------------------------------------------------------ PC with PC, without a code to scan
+
+def near(a, b, go, yes=(True, True), sign=None):
+    """b asks a. Both must show the same number."""
+    ea, eb = a.watch(), b.watch(); assert b.ask('join_near', **go) is True
+    def until(f, *steps):
+        while True:
+            e = json.loads(f.readline())
+            if e.get('ev') == 'pair' and e['step'] in steps: return e
+    y = until(eb, 'words', 'failed')
+    if y['step'] == 'failed': return None, y
+    x = until(ea, 'words', 'failed'); assert x['number'] == y['number'] and re.fullmatch(r'\d{4} \d{4}', x['number']), (x, y)
+    assert (x['name'], y['name']) == (b.name, a.name), (x, y)
+    a.ask('answer', yes=yes[0]); b.ask('answer', yes=yes[1]); return until(ea, 'done', 'failed'), until(eb, 'done', 'failed')
+
+
+@test
+def near_by_list():
+    a = Device('Desk', '10.9.0.1', mdns=True); b = Device('Couch Deck', '10.9.0.2', kind='deck', mdns=True); c = Device('Bystander', '10.9.0.3', mdns=True)
+    time.sleep(1); assert all(d.status()['near'] is None for d in (a, b, c))
+    w = {d.name: d.watch() for d in (a, b)}  # the page belongs to a window
+    a.ask('near', on=True); time.sleep(2); assert b.status()['near'] is None and not a.status()['near']['list'], 'alone'
+    b.ask('near', on=True); t = time.time(); seen = lambda d: [(x['name'], x['kind'], x['known']) for x in d.status()['near']['list']]
+    wait('they see each other', lambda: seen(a) == [('Couch Deck', 'deck', False)] and seen(b) == [('Desk', 'pc', False)], 10); print(f'    found after {time.time() - t:.1f} s')
+    fp = b.status()['near']['list'][0]['fp']; assert fp == a.fp_
+    # a no on either side
+    r = near(a, b, {'fp': fp}, (False, True)); assert (r[0]['why'], r[1]['why']) == ('refused_here', 'refused'), r
+    r = near(a, b, {'fp': fp}, (True, False)); assert (r[0]['why'], r[1]['why']) == ('refused', 'refused_here'), r
+    assert not a.status()['peers'] and not b.status()['peers']
+    r = near(a, b, {'fp': fp}); assert r[0]['step'] == r[1]['step'] == 'done', r
+    wait('line', lambda: a.on(b) and b.on(a)); wait('names and kinds', lambda: a.peer(b)['name'] == 'Couch Deck' and a.peer(b)['kind'] == 'deck' and b.peer(a)['name'] == 'Desk'); assert seen(b) == [('Desk', 'pc', True)]
+    for x, y in ((a, b), (b, a)): src = make(x, 'save.bin', 3_000_000); arrived(x, y, x.send(y, src), src)
+    # closed: gone from the list, and nobody is asked
+    a.ask('near', on=False); wait('gone from the list', lambda: not seen(b), 10); assert a.status()['near'] is None
+    # a window that vanishes takes its page with it
+    w['Couch Deck'].close(); wait('closed with the window', lambda: b.status()['near'] is None, 5)
+    assert not c.status()['peers'] and c.status()['near'] is None
+
+
+@test
+def near_by_typing():
+    a = Device('Desk', '10.9.0.1'); b = Device('Deck', '10.9.0.2', kind='deck', port=47113); e = b.watch(); f = a.watch()
+    b.ask('near', on=True); code = b.status()['near']['code']; assert re.fullmatch(r'[0-9A-Z]{4} [0-9A-Z]{4}', code), code
+    for bad in ('', 'AAAA AAAA', code[:-1], '../..'): assert 'error' in a.ask('join_near', code=bad), bad
+    r = near(b, a, {'code': code.lower().replace(' ', '')}); assert r[0]['step'] == r[1]['step'] == 'done', r
+    wait('line', lambda: a.on(b) and b.on(a)); a.ask('forget', peer=b.fp_); b.ask('forget', peer=a.fp_)
+    r = near(b, a, {'code': '10.9.0.2:47113'}); assert r[0]['step'] == 'done', r
+    a.ask('forget', peer=b.fp_); b.ask('forget', peer=a.fp_)
+    # nobody there, oneself, and a page that is closed
+    assert near(b, a, {'code': '10.9.0.99'})[1]['why'] == 'unreachable'
+    a.ask('near', on=True); assert near(a, a, {'code': a.status()['near']['code']})[1]['why'] == 'myself'
+    b.ask('near', on=False); assert near(b, a, {'code': code})[1]['why'] == 'not_open'
+    assert not a.status()['peers'] and not b.status()['peers']
+
+
+@test
+def near_and_strangers():
+    """Who sits in the same network and lies."""
+    a = Device('Desk', '10.9.0.1'); b = Device('Deck', '10.9.0.2', kind='deck'); m = Device('Middle', '10.9.0.3'); n = Device('Middle', '10.9.0.4'); w = [d.watch() for d in (a, b, m, n)]
+    say = dict(v=1, name='Deck', kind='deck', port=47110)
+    # page closed, or only a phone's code on the screen: no question, whatever is said
+    r = Raw(a); r.msg(t='pair_start', near=True, **say); assert r.get('pair_no')['why'] == 'not_open'
+    a.ask('invite'); r = Raw(a); r.msg(t='pair_start', near=True, **say); assert r.get('pair_no')['why'] == 'not_open'
+    a.ask('uninvite'); a.ask('near', on=True)
+    for near_ in ('true', 1, None): r = Raw(a); r.msg(t='pair_start', near=near_, **say); assert r.get('pair_no')['why'] == 'no_code', near_
+    # somebody in the middle: one pairing with each side. The numbers differ, as both certificates are in them
+    for d in (b, m): d.ask('near', on=True)
+    n.ask('join_near', code='10.9.0.1'); b.ask('join_near', code='10.9.0.3')
+    def number(f):
+        while (x := json.loads(f.readline())).get('step') != 'words': pass
+        return x['number']
+    x = [number(f) for f in w]; assert x[0] == x[3] and x[1] == x[2] and x[0] != x[1], x
+    # while a person compares one number nobody else gets a question
+    r = Raw(a); r.msg(t='pair_start', near=True, **say); assert r.get('pair_no')['why'] == 'busy'
+    for d in (a, b): d.ask('answer', yes=False)
+    time.sleep(.5); assert not any(d.status()['peers'] for d in (a, b, m, n))
+    # both press at the same moment: at worst both are told, and the next try works
+    a.ask('near', on=True); b.ask('near', on=True); a.ask('join_near', code='10.9.0.2'); b.ask('join_near', code='10.9.0.1'); time.sleep(1.5)
+    for d in (a, b): d.ask('answer', yes=False)
+    time.sleep(.5); assert near(a, b, {'code': '10.9.0.1'})[0]['step'] == 'done'
+
+
 @test
 def man_in_the_middle():
     """The page with the code was changed on its way: somebody sits between and passes everything on."""
@@ -423,6 +505,18 @@ def asleep_and_awake():
     # a file sent to a sleeping device waits and goes by itself
     b.freeze(True); wait('noticed', lambda: not a.on(b)); src = make(a, 'later.bin', 100_000); id = a.send(b, src); time.sleep(1); assert a.out(id)
     b.freeze(False); arrived(a, b, id, src)
+
+
+@test
+def deck_wakes_up():
+    """With the real waiting times: it slept, and what the other side said meanwhile never arrived."""
+    a = Device('Desk', '10.9.0.1', args=[]); b = Device('Deck', '10.9.0.2', kind='deck', args=[]); assert pair(a, b)[0]['step'] == 'done'; wait('line', lambda: a.on(b) and b.on(a))
+    for secs in (8, 40):
+        b.freeze(True); b.cable(False); time.sleep(secs); b.cable(True); b.freeze(False); t = time.time()
+        src = make(b, 'x.bin', 1000); arrived(b, a, b.send(a, src), src, 20); print(f'    slept {secs} s: a file is over {time.time() - t:.1f} s after waking'); assert time.time() - t < 12
+    # the other side went away meanwhile: known soon after waking, not after the usual 28 s
+    b.freeze(True); a.cable(False); time.sleep(8); b.freeze(False); t = time.time(); wait('the dead line is noticed', lambda: not b.on(a), 9); print(f'    dead line noticed {time.time() - t:.1f} s after waking'); a.cable(True); wait('back', lambda: a.on(b) and b.on(a), 15)
+    b.ask('line', peer=a.fp_, on=False); wait('off', lambda: not a.on(b)); b.freeze(True); time.sleep(8); b.freeze(False); time.sleep(6); assert not a.on(b), 'turned off by a person: stays off'
 
 
 @test

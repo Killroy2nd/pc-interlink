@@ -70,6 +70,12 @@ def portal(_c, sender, _p, _i, name, a, inv):
         if code == 0: open_[:] = [1]
         GLib.timeout_add(50, lambda: answer(path, code, {'devices': V('u', 3), 'restore_token': V('s', f'token-{len(open(D + "/told").readlines())}')} if code == 0 else {}))
 serve('/org/freedesktop/portal/desktop', '<interface name="org.freedesktop.portal.RemoteDesktop">' + m('CreateSession', 'a{sv}', 'o') + m('SelectDevices', 'o a{sv}', 'o') + m('Start', 'o s a{sv}', 'o') + m('NotifyPointerMotion', 'o a{sv} d d') + m('NotifyPointerButton', 'o a{sv} i u') + m('NotifyPointerAxis', 'o a{sv} d d') + m('NotifyKeyboardKeysym', 'o a{sv} i u') + '</interface>', portal); own('org.freedesktop.portal.Desktop')
+# ---- what a Flatpak asks for besides: to go on without a window, and notifications. DIR/background: the answer
+def background(_c, sender, _p, _i, name, a, inv):
+    _w, o = a.unpack(); path = '/org/freedesktop/portal/desktop/request/' + sender[1:].replace('.', '_') + '/' + o['handle_token']; inv.return_value(V('(o)', (path,))); told(name, o.get('reason', ''), o.get('autostart'))
+    yes = setting('background', True); GLib.timeout_add(50, lambda: answer(path, 0 if yes else 1, {'background': V('b', yes), 'autostart': V('b', False)}))
+serve('/org/freedesktop/portal/desktop', '<interface name="org.freedesktop.portal.Background">' + m('RequestBackground', 's a{sv}', 'o') + '</interface>', background)
+serve('/org/freedesktop/portal/desktop', '<interface name="org.freedesktop.portal.Notification">' + m('AddNotification', 's a{sv}') + m('RemoveNotification', 's') + '<property name="version" type="u" access="read"/></interface>', lambda _c, _s, _p, _i, name, a, inv: (told(name, *a.unpack()[1:]), inv.return_value(None)), lambda *a: V('u', 1))
 def locked():
     """DIR/lock appears: the desktop ends the remote control by itself."""
     if os.path.exists(D + '/lock') and open_: open_.clear(); con.emit_signal(None, portal.s, 'org.freedesktop.portal.Session', 'Closed', None); os.remove(D + '/lock')

@@ -2,8 +2,9 @@
 """The window of PC Interlink. Shows what the background program knows and passes on what the user wants."""
 import json, os, re, sys, threading, time, uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import look, qr
+import look, place, qr
 from give import Give
+from near import NearPage
 from client import Client
 from look import APP, Code, Icon, Picture, Rope, Switch
 from suite import Status
@@ -13,7 +14,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 PAGES = ('home', 'files', 'messages', 'remote', 'connection', 'settings')
 NAV = [('home', 'Home', 'home'), ('files', 'Files', 'files'), ('messages', 'Messages', 'msg'), ('remote', 'Remote', 'remote'), ('connection', 'Connection', 'line'), ('settings', 'Settings', 'set')]
 KINDS = ('phone', 'tower', 'handheld', 'laptop', 'tv')
-KEEP = [('home', 'Until the phone leaves home', 'Turns off when it leaves this Wi-Fi, comes back when it does'), ('hour', 'For one hour', 'Then it turns itself off'), ('always', 'Always', 'Uses a little more battery')]
+KEEP = [('home', 'Until one of the two leaves home', 'Turns off when it leaves this Wi-Fi, comes back when it does'), ('hour', 'For one hour', 'Then it turns itself off'), ('always', 'Always', 'Uses a little more battery')]
 PROBLEM = {'space': 'Not enough room on {n}', 'folder': 'The folder on {n} is not there', 'denied': '{n} may not write into that folder', 'checksum': 'It arrived damaged several times',
            'missing': 'The file is not here any more', 'unreadable': 'This file may not be read', 'changing': 'The file keeps changing', 'bad': '{n} did not accept it'}
 PAIR_FAIL = {'refused_here': 'You said the words differ. Nothing was linked.', 'refused': 'The phone said no. Nothing was linked.', 'too_late': 'That took too long.', 'wrong_code': 'That was an old code.', 'lost': 'The line broke in between.'}
@@ -77,7 +78,10 @@ DARK = {'no_monitor': 'No screen here lets its brightness be set from a program.
         'failed': 'The screen did not take it. Maybe it is asleep.'}
 
 
-class Window(Gtk.ApplicationWindow):
+def is_phone(p): return p.get('kind') not in ('pc', 'deck')
+
+
+class Window(NearPage, Gtk.ApplicationWindow):
     def __init__(self, app, client, prefs, prefs_file):
         super().__init__(application=app, title=APP['name'], default_width=1120, default_height=800, width_request=980, height_request=640)
         self.set_icon_name(APP['id']); css(self, 'pcw')
@@ -95,6 +99,8 @@ class Window(Gtk.ApplicationWindow):
         self.layers = {}
         keys = Gtk.EventControllerKey(); keys.connect('key-pressed', self._key); self.add_controller(keys)
         self._drops(); self.draw()
+        if place.GAME: self.fullscreen()
+        elif place.DECK: self.maximize()
 
     # ---- state ----
 
@@ -228,7 +234,7 @@ class Window(Gtk.ApplicationWindow):
         p, me = self.peer(), self.s['me']
         end = lambda d, k: (lambda b: (b.set_size_request(110, -1), b)[1])(col(_pic(d['pic'] or k, True), center(text(d['name'], 'b small', cut=True, center=True, width=14)), gap=6))
         r = self.rope(key); m = col(r); m.set_margin_top(26); m.set_hexpand(True)
-        return box(end(p, pic_of(p)), m, end(me, 'tower'), gap=0, x=True)
+        return box(end(p, pic_of(p)), m, end(me, pic_of(me)), gap=0, x=True)
     def set(self, **k):
         for a, v in k.items(): setattr(self, a, v)
         self.draw(True)
@@ -263,6 +269,7 @@ class Window(Gtk.ApplicationWindow):
         if p['why'] == 'off_there': return f'{n} turned the line off', f'Somebody turned it off on {n}. Turn it on there again.', []
         if p['why'] == 'not_paired': return f'{n} does not know this PC any more', 'It was removed there. Add it again, your folders and settings stay.', []
         if p['why'] == 'stranger': return 'Another device answers instead', f'The address of {n} now belongs to somebody else. Nothing was sent to them.', [('Look whether ' + n + ' is in this Wi-Fi.', 'It may have moved to another one.'), ('Press Reconnect.', 'We search the network for it.')]
+        if p['why'] in ('silent', 'unreachable', 'closed') and not is_phone(p): return f'{n} is probably asleep', f'It stopped answering{ago}. The line comes back by itself when it wakes up, mostly within half a minute.', [(f'Wake {n} up.', f'It also needs {APP["name"]} running there.'), ('Still nothing? Press Reconnect.', 'Both must be in the same network.')]
         if p['why'] == 'silent': return f'{n} is probably asleep', f'It stopped answering{ago}. Phones cut off apps to save battery.', [(f'Pick up {n} and unlock it.', 'Mostly that is enough.'), ('Still nothing? Press Reconnect.', 'Both must be in the same Wi-Fi.'), ('Happens often?', f'Open {APP["name"]} on {n} and tap “Let it stay awake”.')]
         return f'{n} cannot be reached', f'It is turned off, or not in this Wi-Fi. Last connected{ago}.' if ago else 'It is turned off, or not in this Wi-Fi.', [(f'Look whether {n} is on and in the same Wi-Fi.', ''), (f'Open {APP["name"]} on {n}.', ''), ('Press Reconnect.', 'We also keep trying by ourselves.')]
     def steps(self, l): return col(*[box(self._top(text(str(i + 1), 'step cond', center=True)), text(f'<b>{GLib.markup_escape_text(a)}</b> {GLib.markup_escape_text(b)}', x=True), gap=12) for i, (a, b) in enumerate(l)])
@@ -314,6 +321,7 @@ class Window(Gtk.ApplicationWindow):
         elif st == 'new':
             more = [text(f'Version {u["version"]} is there', 'cond h2'), text(u['news'], 'small') if u['news'] else None, text(no, 'soft small') if no else start(self.button('Update', 'up-go', self.load_up, c='go')), None if no else text('The window closes for a moment and comes back. Your devices and settings stay.', 'soft small')]
         else: go = self.button('Look for updates', 'up-look', self.look_up, c='line')
+        if place.FLATPAK and st != 'new': more += [text(no, 'soft small')]
         said = {'newest': 'No newer version yet. This is the newest.', 'no': u['words']}.get(st)
         return col(box(middle(text(f'{APP["name"]} {APP["version"]}', 'b', x=True)), middle(go) if go else None), text(said, 'bad' if st == 'no' else 'soft') if said else None, *more,
                    self.switch(self.prefs['look'], 'up-daily', lambda on: self.pref('look', on), 'Look once a day', 'Asks GitHub while this window is open. Nothing is loaded by itself'), c='card', gap=10)
@@ -345,7 +353,8 @@ class Window(Gtk.ApplicationWindow):
 
     def no_device(self):
         b = self.button('Add your phone', 'add', self.add, icon='plus', c='go tall')
-        return col(box(y=True), center(text('Your phone is not here yet', 'cond xl', center=True)), center(text('Point its camera at a code on this screen. It takes about a minute and needs no account.', 's soft', center=True, width=46)), center(b), box(y=True), gap=20)
+        c = self.button('Another PC or Steam Deck', 'add-near', self.near, icon='taut', c='line tall')
+        return col(box(y=True), center(text('Your phone is not here yet', 'cond xl', center=True)), center(text('Point its camera at a code on this screen. It takes about a minute and needs no account.', 's soft', center=True, width=46)), center(box(b, c)), box(y=True), gap=20)
 
     def page_home(self):
         p = self.peer()
@@ -410,11 +419,11 @@ class Window(Gtk.ApplicationWindow):
         k = 'me' if me else d['fp']; editing = self.edit and self.edit[:2] == (self.page, k)
         sub = 'This PC' if me else self.state_word(d) + (f', battery {d["battery"]["pct"]} %' if d['state'] == 'on' and d.get('battery') else '')
         if not editing:
-            r = box(_pic('tower' if me and not d['pic'] else pic_of(d), False), middle(col(text(d['name'], 'b', cut=True), text(sub, 'soft small', cut=True), gap=0, x=True)), middle(self.button(None, 'rename-' + k[:8], lambda: self.set(edit=(self.page, k, d['name'], d['pic'])), icon='pen', tip=f'Rename {d["name"]}', c='ico')))
+            r = box(_pic(pic_of(d), False), middle(col(text(d['name'], 'b', cut=True), text(sub, 'soft small', cut=True), gap=0, x=True)), middle(self.button(None, 'rename-' + k[:8], lambda: self.set(edit=(self.page, k, d['name'], d['pic'])), icon='pen', tip=f'Rename {d["name"]}', c='ico')))
             return self._pad(r, 12)
         e = self.entry(d['name'], 'name', lambda t: self.save_name(k, t))
         picks = box(*[self.pick_pic(p, d['pic'], lambda p: self.save_name(k, self.find('do-name').get_text(), p)) for p in KINDS], gap=8)
-        return self._pad(col(box(_pic('tower' if me and not d['pic'] else pic_of(d), False), middle(e), middle(self.button('Save', 'save', lambda: self.save_name(k, e.get_text()), c='go'))), picks), 12)
+        return self._pad(col(box(_pic(pic_of(d), False), middle(e), middle(self.button('Save', 'save', lambda: self.save_name(k, e.get_text()), c='go'))), picks), 12)
     def entry(self, value, name, enter, c=''):
         e = css(Gtk.Entry(text=value, max_length=24, hexpand=True, name='do-' + name), c); e.update_property([Gtk.AccessibleProperty.LABEL], ['Name'])
         e.connect('activate', lambda _: enter(e.get_text())); GLib.idle_add(lambda: e.get_root() and e.grab_focus() and False); return e
@@ -460,6 +469,7 @@ class Window(Gtk.ApplicationWindow):
     def page_messages(self):
         p = self.peer()
         if not p: return self.no_device()
+        if not is_phone(p): return self._inbox(p, self._phones_only('Messages come from phones', f'{p["name"]} has none to show here.'))
         if self.inbox == 'texts': return self.page_texts(p)
         n = p['name']
         if not p['notes_on']:
@@ -470,14 +480,17 @@ class Window(Gtk.ApplicationWindow):
             left = col(*rows or [css(text('Nothing new.' if p['state'] == 'on' else 'Nothing here. They come back when you are connected.', 'soft'), 'card')], x=True)
         right = col(list_(self.switch(p['notes_on'], 'notes', lambda on: self.c.do('notes', peer=p['fp'], on=on), 'Show notifications', 'From ' + n), c='card list'), text(f'Which apps may send theirs is set on {n}.', 'soft small')); right.set_size_request(330, -1); self._top(right)
         return self._inbox(p, box(left, right, gap=18))
+    def _phones_only(self, a, b): return css(col(text(a, 'cond h2'), text(b, 'soft'), gap=6), 'card')
     def _inbox(self, p, body):
         who = self.segment('of', [(d['fp'], d['name'][:16]) for d in self.peers()[:4]], p['fp'], lambda k: self.set(pick=k)) if len(self.peers()) > 1 else None
-        return col(box(text('Messages', 'cond h1', x=True), who, self.segment('inbox', [('texts', 'Texts'), ('notes', 'Notifications')], self.inbox, lambda k: self.set(inbox=k, edit=None))), body, gap=18)
+        return col(box(text('Messages', 'cond h1', x=True), who, self.segment('inbox', [('texts', 'Texts'), ('notes', 'Notifications')], self.inbox, lambda k: self.set(inbox=k, edit=None)) if is_phone(p) else None), body, gap=18)
 
     def steps_page(self):
         """The same list as docs/first-ten-minutes.md; both are made from shared/first-steps.json."""
         who = {'pc': 'PC', 'phone': 'Phone', 'android': 'Android', 'both': 'Both'}; plain = lambda s: s.replace('*', '')
-        rows = [col(text(f'{i}. {s["title"]}', 'cond h2'), *[box(self._top(css(text(who[w], 'b small'), 'who')), text(plain(d), x=True), gap=12) for w, d in s['do']], text(plain(s['then']), 'soft'), text('If not: ' + plain(s['ifnot']), 'soft small'), gap=8, c='step-by') for i, s in enumerate(json.load(open(look._find('first-steps.json'))), 1)]
+        steps = json.load(open(look._find('first-steps.json')))
+        if not APK: steps[0]['do'][:2] = [['phone', 'This copy cannot hand out the phone app. On the phone, take pc-interlink.apk from github.com/Killroy2nd/pc-interlink/releases, and open it.']]
+        rows = [col(text(f'{i}. {s["title"]}', 'cond h2'), *[box(self._top(css(text(who[w], 'b small'), 'who')), text(plain(d), x=True), gap=12) for w, d in s['do']], text(plain(s['then']), 'soft'), text('If not: ' + plain(s['ifnot']), 'soft small'), gap=8, c='step-by') for i, s in enumerate(steps, 1)]
         return col(box(text('First steps', 'cond m', x=True), self.button(None, 'close', lambda: self.set(sheet=None), icon='x', tip='Close', c='ico')), *rows, gap=22)
 
     # ---- text messages ----
@@ -598,6 +611,7 @@ class Window(Gtk.ApplicationWindow):
         if not p: return self.no_device()
         n = p['name']; allow = lambda what: lambda on: self.c.do('allow', peer=p['fp'], what=what, on=on)
         who = self.segment('of', [(d['fp'], d['name'][:16]) for d in self.peers()[:4]], p['fp'], lambda k: self.set(pick=k)) if len(self.peers()) > 1 else None
+        if not is_phone(p): return col(box(text('Remote', 'cond h1', x=True), who), self._phones_only('Only a phone can be the remote', f'{n} cannot control this PC, and this PC cannot control {n}. Files and copied text go both ways.'), self.light_card(), gap=16)
         a = css(self.switch(p['may_control'], 'control', allow('control'), f'{n} may control this PC', 'Pointer, keyboard, music, videos and brightness. You can take it back here at any time.'), 'card slim')
         b = css(self.switch(p['may_power'], 'power', allow('power'), f'{n} may turn this PC off', 'Also sleep, restart and lock. The phone asks first, and there are five seconds to undo it.'), 'card slim')
         state = self.s['remote']['portal']; again = lambda: (self.c.ask('allow', peer=p['fp'], what='control', on=False), self.c.do('allow', peer=p['fp'], what='control', on=True))
@@ -606,11 +620,16 @@ class Window(Gtk.ApplicationWindow):
             t = {'asking': ('Your system is asking right now', 'Look for the question “Remote Desktop”. Turn on “Allow Remote Interaction”, tick “Remember This Selection” and press Share. Then it does not ask again.', None),
                  'denied': ('Your system was told no', 'So the pointer and the keyboard stay with this PC. Music and videos work anyway.', ask),
                  'late': ('Nobody answered the question', 'Without a yes the pointer and the keyboard stay with this PC.', ask),
-                 'missing': ('The pointer does not work here right now', 'This system has no way to ask you, or the screen is locked. Music and videos work anyway.', ask)}.get(state)
+                 'missing': ('The pointer does not work in game mode', 'Steam’s game mode has no way to ask you. Switch to desktop mode for pointer and keyboard. Music and videos work here too.', None) if place.GAME else ('The pointer does not work here right now', 'This system has no way to ask you, or the screen is locked. Music and videos work anyway.', ask)}.get(state)
             if t: hint = col(text(t[0], 'cond h2'), text(t[1]), start(t[2]) if t[2] else None, c='card' if state == 'asking' else 'trouble')
         pair = lambda i, h, s: self._pad(box(Icon(i, 28), middle(col(text(h, 'b'), text(s, 'soft small'), gap=0, x=True)), gap=16), 12)
         can = list_(pair('remote', 'Pointer', 'Slide to move, tap to click, two fingers to scroll'), pair('pen', 'Keyboard', 'Type on the phone, it appears here'), pair('play', 'Music and videos', 'Play, pause, next, volume. Nothing runs on the phone for it'), pair('power', 'Power', 'Turn off, restart, sleep, lock'), c='card list')
-        return col(box(text('Remote', 'cond h1', x=True), who), a, b, hint, self.light_card(), text(f'On {n}, open Remote', 'cond h2'), can, gap=16)
+        return col(box(text('Remote', 'cond h1', x=True), who), a, b, hint, self._caged() if p['may_control'] else None, self.light_card(), text(f'On {n}, open Remote', 'cond h2'), can, gap=16)
+
+    def _caged(self):
+        """What the walls of a Flatpak keep from us."""
+        if not place.FLATPAK: return None
+        return css(col(text('What the Flatpak cannot do', 'cond h2'), text('The volume of this whole device: the phone changes the volume of the player instead, where the player allows that.', 'soft'), text('The brightness of an outside monitor. A built-in screen works.', 'soft'), gap=6), 'card')
 
     # ---- how bright the screen is ----
 
@@ -619,7 +638,7 @@ class Window(Gtk.ApplicationWindow):
         l = self.light(); self.dimmer = None
         if not l: return None
         if l['state'] != 'ready':
-            return col(text('Brightness of this screen', 'cond h2'), text(DARK.get(l['why'], DARK['failed']), 'soft'), start(self.button('Look again', 'light-again', lambda: self.c.ask('light'))), c='card')
+            return col(text('Brightness of this screen', 'cond h2'), text('There is no built-in screen here, and an outside monitor cannot be reached from inside a Flatpak.' if l['why'] == 'no_tool' and place.FLATPAK else DARK.get(l['why'], DARK['failed']), 'soft'), start(self.button('Look again', 'light-again', lambda: self.c.ask('light'))) if l['why'] != 'no_tool' or not place.FLATPAK else None, c='card')
         s = self.dimmer = Gtk.Scale(name='do-light', hexpand=True, draw_value=False, adjustment=Gtk.Adjustment(lower=5, upper=100, step_increment=5, page_increment=10)); s.set_value(l['pct'] or 5)
         s.update_property([Gtk.AccessibleProperty.LABEL], ['Brightness of this screen']); self.percent = css(text('', 'num b'), 'pct'); self.percent.set_label(f'{l["pct"]} %')
         s.connect('change-value', lambda _, __, v: self._light_set(round(max(5, min(100, v)))))
@@ -681,14 +700,27 @@ class Window(Gtk.ApplicationWindow):
         pr = lambda k: lambda on: self.pref(k, on)
         b = col(t('Received files go to'), list_(*fr, self.switch(self.prefs['tell'], 'tell', pr('tell'), 'Tell me when a file arrives'), c='card list'))
         e = col(t('Look'), self.segment('theme', [('dark', 'Dark'), ('light', 'Light')], self.prefs['theme'], lambda k: self.pref('theme', k)))
-        c = col(t('Show on this PC'), list_(*[self.switch(d['texts_on'], 'texts-' + d['fp'][:8], lambda on, d=d: (self._forget_texts(d['fp']), self.c.do('texts', peer=d['fp'], on=on)), 'Text messages from ' + d['name']) for d in self.peers()], *[self.switch(d['notes_on'], 'notes-' + d['fp'][:8], lambda on, d=d: self.c.do('notes', peer=d['fp'], on=on), 'Notifications from ' + d['name']) for d in self.peers()], c='card list')) if self.peers() else None
-        f = col(t('This PC'), list_(self.switch(self.prefs['stay'], 'stay', pr('stay'), 'Stay connected when this window is closed', 'Otherwise the line ends with the window'), c='card list'))
+        c = col(t('Show on this PC'), list_(*[self.switch(d['texts_on'], 'texts-' + d['fp'][:8], lambda on, d=d: (self._forget_texts(d['fp']), self.c.do('texts', peer=d['fp'], on=on)), 'Text messages from ' + d['name']) for d in self.peers() if is_phone(d)], *[self.switch(d['notes_on'], 'notes-' + d['fp'][:8], lambda on, d=d: self.c.do('notes', peer=d['fp'], on=on), 'Notifications from ' + d['name']) for d in self.peers() if is_phone(d)], c='card list')) if any(map(is_phone, self.peers())) else None
+        if place.GAME: stay = self._pad(text('In game mode the line lasts as long as this window. It may stay open behind a game.', 'soft'), 12)
+        else: stay = self.switch(self.prefs['stay'], 'stay', lambda on: (self.pref('stay', on), on and place.FLATPAK and self._background()), 'Stay connected when this window is closed', 'Otherwise the line ends with the window')
+        f = col(t('This PC'), list_(stay, c='card list'))
         d = col(t(f'Stay connected to {p["name"]}'), self.keep_cards(p)) if p else None
         g = text(f'{APP["name"]} {APP["version"]}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')
         h = self.button('First steps', 'first-steps', lambda: self.set(sheet=('steps', None)), c='line')
         up = col(t('Updates'), self.up_card(), *self.app_cards())
         l, r = col(a, b, e, gap=18), col(up, c, f, d, h, g, gap=18); self._top(l); self._top(r)
         return col(text('Settings', 'cond h1'), box(l, r, gap=22, even=True), gap=18)
+    def _background(self):
+        """Tells the desktop that this goes on without a window; it may ask, or say no."""
+        c = self.get_application().get_dbus_connection(); t = f'pcinterlink{uuid.uuid4().hex[:8]}'
+        def answer(_, __, ___, ____, _____, v):
+            c.signal_unsubscribe(sub); r = v.unpack()
+            if r[0] or not r[1].get('background', True): self.pref('stay', False); self.say('Your system does not allow that')
+        def asked(c, r):
+            try: c.call_finish(r)
+            except GLib.Error: c.signal_unsubscribe(sub)  # a system that does not ask at all
+        sub = c.signal_subscribe('org.freedesktop.portal.Desktop', 'org.freedesktop.portal.Request', 'Response', f'/org/freedesktop/portal/desktop/request/{c.get_unique_name()[1:].replace(".", "_")}/{t}', None, Gio.DBusSignalFlags.NONE, answer)
+        c.call('org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.Background', 'RequestBackground', GLib.Variant('(sa{sv})', ('', {'handle_token': GLib.Variant('s', t), 'reason': GLib.Variant('s', 'Files from your other devices arrive while the window is closed'), 'autostart': GLib.Variant('b', False)})), None, Gio.DBusCallFlags.NONE, 10000, None, asked)
     def pref(self, k, v):
         self.prefs[k] = v
         try:
@@ -710,11 +742,12 @@ class Window(Gtk.ApplicationWindow):
         special = lambda d, or_: GLib.get_user_special_dir(d) or os.path.join(HOME, or_)
         D = GLib.UserDirectory; n = re.sub(r'[/\\:*?"<>|\0]', '_', p['name']).strip('. ') or 'Phone'
         l = [os.path.join(special(D.DIRECTORY_PICTURES, 'Pictures'), n), os.path.join(special(D.DIRECTORY_DOWNLOAD, 'Downloads'), n), special(D.DIRECTORY_DESKTOP, 'Desktop'), special(D.DIRECTORY_DOCUMENTS, 'Documents')]
+        if place.FLATPAK: l = [l[1], os.path.dirname(l[1])]  # any other folder in here would only look real
         if p['folder'] not in l: l = [p['folder']] + l[:3]
         rows = []
         for i, f in enumerate(l):
             w = css(Gtk.Button(name=f'do-to-{i}', child=box(middle(box(c='dot')), text(folder_words(f), 'b', cut=True, x=True), gap=14)), 'choice' + (' on' if f == p['folder'] else '')); w.connect('clicked', lambda _, f=f: self.set_folder(p, f, True)); rows.append(w)
-        return col(head(f'Files from {p["name"]} go to'), col(*rows), self.button('Another folder …', 'to-other', lambda: self.ask_folder(p), icon='files', c='line'), text('Files that are already here stay where they are.', 'soft small'), self.button('Done', 'close-2', lambda: self.set(sheet=None), c='go'), gap=14)
+        return col(head(f'Files from {p["name"]} go to'), col(*rows), text('This Flatpak may only write into Downloads.', 'soft') if place.FLATPAK else self.button('Another folder …', 'to-other', lambda: self.ask_folder(p), icon='files', c='line'), text('Files that are already here stay where they are.', 'soft small'), self.button('Done', 'close-2', lambda: self.set(sheet=None), c='go'), gap=14)
     def set_folder(self, p, f, make=False):
         try:
             if make: os.makedirs(f, exist_ok=True)
@@ -780,23 +813,26 @@ class Window(Gtk.ApplicationWindow):
         mine = self.pairing; GLib.timeout_add_seconds(540, lambda: self.pairing is mine and mine['step'] == 1 and self._invite() and False)
     def _pair_event(self, e):
         p = self.pairing
+        if p.get('near'): return self._near_event(e)
         if e['step'] == 'words': self.end_gift(); p.update(step=2, words=e['words'], yes=False, who=e.get('name', ''))
         elif e['step'] == 'done': p.update(step=3, peer=e['peer'], fail=None); self.names = {}
         elif p['step'] != 3: p.update(step=1, fail=PAIR_FAIL.get(e['why'], 'That did not work.')); self._invite()
         self.draw(True)
     def leave_pairing(self):
         self.end_gift()
-        self.c.ask('uninvite'); self.set(pairing=None, code=None)
+        self.c.ask('near', on=False); self.c.ask('uninvite'); self.set(pairing=None, code=None)
     def pair_page(self):
         p = self.pairing; st = p['step']
         bars = box(*[box(c='bar' + (' on' if i <= st else ''), x=True) for i in (1, 2, 3)], gap=8); bars.set_size_request(220, -1); bars.set_valign(Gtk.Align.CENTER)
         top = box(Icon('taut', 28), text(APP['name'], 'cond h2', x=True), bars, self.button('Later' if st < 3 else 'Close', 'later', self.leave_pairing, c='line'), gap=14)
-        if st == 1 and self.gift: b = self.gift_page()
+        T = sys.modules[__name__]
+        if p.get('near') and st < 3: b = self.near_page(T) if st == 1 else self.number_page(T)
+        elif st == 1 and self.gift: b = self.gift_page()
         elif st == 1:
             q = Code(qr.make(self.code)) if self.code else box(c='qr'); q.set_valign(Gtk.Align.CENTER)
             if not self.code: q.set_size_request(330, 330)
             right = col(text('Point your phone’s camera at this', 'cond xl'), text(p['fail'] + ' Here is a new code.', 'bad b s') if p['fail'] else None, text(f'Open {APP["name"]} on the phone and tap “Add a PC”. The code links the two over your Wi-Fi. No account.', 's'),
-                        self.steps([('Both in the same Wi-Fi?', 'They only find each other there.'), ('Compare three words.', 'They show up on both screens in a moment.'), ('Done.', 'Nothing is turned on until you turn it on.')]), start(self.button('The app is not on my phone yet', 'get-app', self.give, icon='down', c='line')) if APK else None, gap=18, x=True); self.markup(right)
+                        self.steps([('Both in the same Wi-Fi?', 'They only find each other there.'), ('Compare three words.', 'They show up on both screens in a moment.'), ('Done.', 'Nothing is turned on until you turn it on.')]), start(box(self.button('The app is not on my phone yet', 'get-app', self.give, icon='down', c='line') if APK else None, self.button('Another PC or Steam Deck', 'add-near', self.near, icon='taut', c='line'), gap=10)), gap=18, x=True); self.markup(right)
             b = box(q, middle(right), gap=44)
         elif st == 2:
             b = col(text('Same words on both?', 'cond xl'), box(*[text(w, 'word cond') for w in p['words']], gap=10), text('If the phone shows the same three words, it really is your phone and nobody sits in between.', 's', width=60),
@@ -810,7 +846,7 @@ class Window(Gtk.ApplicationWindow):
                 e = self.entry(n['name'], 'name-' + k, lambda t: None, 's'); e.connect('changed', lambda e: n.update(name=e.get_text()))
                 def choose(pic): n['pic'] = pic; self.draw(True)
                 return col(box(_pic(n['pic'], True), middle(col(text(who, 'soft small'), e, gap=4, x=True))), box(*[self.pick_pic(q, n['pic'], choose) if k == 'me' else self._other_pic(q, n['pic'], choose) for q in KINDS], gap=8), c='card', x=True)
-            b = col(text('What do you call them?', 'cond xl'), box(card('peer', 'Your phone' if d.get('kind') == 'phone' else 'The other device', d, pic_of(d)), card('me', 'This PC', me, 'tower'), gap=18, even=True), start(self.button('Done, connect them', 'paired', lambda: self._named(d, me), c='go tall')), gap=28)
+            b = col(text('What do you call them?', 'cond xl'), box(card('peer', 'Your phone' if d.get('kind') == 'phone' else 'The other device', d, pic_of(d)), card('me', 'This PC', me, pic_of(me)), gap=18, even=True), start(self.button('Done, connect them', 'paired', lambda: self._named(d, me), c='go tall')), gap=28)
         return col(top, box(y=True), b, box(y=True), c='cover', gap=26)
     def gift_page(self):
         q = Code(qr.make(self.gift.url)); q.set_valign(Gtk.Align.CENTER)
@@ -850,7 +886,7 @@ class Window(Gtk.ApplicationWindow):
 class App(Adw.Application):
     def __init__(self, socket=None, program=None, extra=()):
         super().__init__(application_id=APP['id'], flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
-        self.socket = socket or os.path.join(os.environ.get('XDG_RUNTIME_DIR') or HOME + '/.cache', APP['id'] + '.sock')
+        self.socket = socket or place.socket(APP['id'])
         self.program, self.extra, self.win = program, extra, None
         self.add_main_option('update-failed', 0, GLib.OptionFlags.HIDDEN, GLib.OptionArg.NONE, '', None)
         self.add_main_option('open', 0, 0, GLib.OptionArg.STRING, 'Show this page: ' + ', '.join(PAGES), 'PAGE')
@@ -872,14 +908,15 @@ class App(Adw.Application):
         look.theme(prefs['theme']); look.setup(Gdk.Display.get_default())
         c = Client(self.socket, self.program, APP['version'], lambda: self.win and (self.win.code or self.win.pairing), lambda s: self.win and self.win.on_state(s), lambda e: self.win and self.win.on_event(e), self.extra)
         self.win = Window(self, c, prefs, f); self.win.connect('close-request', lambda _: self.end()); self.win.present()
-    def end(self): self.win.end_gift(); self.win.c.close(self.win.prefs['stay']); self.win.status.end(); return False
+    def end(self): self.win.end_gift(); self.win.c.close(self.win.prefs['stay'] and not place.GAME); self.win.status.end(); return False
 
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__)); w = os.environ.get('PCINTERLINKD')
     p = w or next((x for x in (here + '/pcinterlinkd', here + '/../target/release/pcinterlinkd', here + '/../target/debug/pcinterlinkd') if os.path.exists(x)), None)
     GLib.set_application_name(APP['name']); GLib.set_prgname(APP['id'])
-    a = App(program=p)
+    d = place.downloads(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)) if place.FLATPAK else None
+    a = App(program=p, extra=['--downloads', d] if d else ())
     for s in (2, 15): GLib.unix_signal_add(GLib.PRIORITY_HIGH, s, lambda: (a.win and a.win.close(), a.quit()) and False)
     sys.exit(a.run(sys.argv))
 

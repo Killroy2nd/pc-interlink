@@ -8,6 +8,7 @@ pub mod hub;
 pub mod identity;
 pub mod inbox;
 pub mod names;
+pub mod near;
 pub mod outbox;
 pub mod pace;
 pub mod pairing;
