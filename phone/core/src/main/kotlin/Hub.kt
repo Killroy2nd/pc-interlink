@@ -79,11 +79,13 @@ class Hub(val cfg: Config, val me: Identity, private val onEvent: (JsonObject) -
     }
     internal fun timedOut(c: Call) = late.remove(c)
 
-    fun hello(): JsonObject = state.let { msg("hello", "v" to 1, "name" to it.name, "kind" to it.kind, "pic" to it.pic, "port" to port) }
+    fun hello(): JsonObject = state.let { msg("hello", "v" to SPEAKS, "name" to it.name, "kind" to it.kind, "pic" to it.pic, "port" to port) }
 
     /** The hello for a device we know. */
     internal fun helloFor(p: String) = JsonObject(hello() + listOfNotNull(state.peer(p)?.takeIf { it.keepAt > 0 }?.let { "keep" to keepWords(it) }))
     internal val wishes = ConcurrentHashMap<String, Boolean>()
+    internal val wishTexts = ConcurrentHashMap<String, Boolean>()
+    /** the version both sides of a line speak */ internal val versions = ConcurrentHashMap<String, Long>()
     internal val allowed = ConcurrentHashMap<String, Set<String>>()
     /** Somebody looks at the screen: a dead line should show soon. */
     @Volatile var attentive = false

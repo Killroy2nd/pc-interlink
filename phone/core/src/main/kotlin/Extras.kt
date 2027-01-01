@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.killroy2nd.pcinterlink
 
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 
 /* Everything on the line that is not a file: names, how long to stay, ringing, notifications, copied text. */
 
@@ -32,8 +34,16 @@ fun Hub.setMe(name: String, pic: String = "") {
     state.peers.forEach { say(it.fp, helloFor(it.fp)) }
 }
 
+/** The highest version of the protocol this program speaks. */
+const val SPEAKS = 1L
+/** Both sides use the highest version that both know. Somebody newer is welcome: the newer one keeps to
+ *  what the older one knows. Without a number, or with nonsense, it is the first version. */
+fun agreed(v: JsonElement?): Long { val p = v as? JsonPrimitive; return (if (p == null || p.isString) null else p.longOrNull)?.takeIf { it > 0 }?.coerceAtMost(SPEAKS) ?: 1 }
+fun Hub.version(p: String) = versions[p] ?: 0
+
 /** What a hello says about the other side: its name, its wishes. */
 internal fun Hub.introduced(p: String, hello: JsonObject) {
+    versions[p] = agreed(hello["v"])
     val name = Names.device(hello.text("name"), "New device")
     change { s -> s.edit(p) { o ->
         // renamed here while it was away, and it does not know yet
@@ -43,9 +53,9 @@ internal fun Hub.introduced(p: String, hello: JsonObject) {
     val o = state.peer(p) ?: return
     if (o.rename != null) say(p, msg("rename", "name" to o.rename, "pic" to o.pic))
     (hello["keep"] as? JsonObject)?.let { takeKeep(p, it) }
-    (hello["want"] as? JsonObject)?.let { w -> wishes[p] = w.yes("notes"); event("want", "peer" to p, "notes" to w.yes("notes")) }
+    (hello["want"] as? JsonObject)?.let { w -> wishes[p] = w.yes("notes"); wishTexts[p] = w.yes("texts"); event("want", "peer" to p, "notes" to w.yes("notes")) }
     allowed[p] = (hello["may"] as? JsonObject)?.let { m -> setOf("control", "power").filterTo(HashSet()) { m.yes(it) } }.orEmpty()
-    event("peer", "peer" to p)
+    event("peer", "peer" to p, "v" to version(p))
 }
 
 /** The name belongs to the device: changed here, it changes there too. */
@@ -53,14 +63,14 @@ fun Hub.rename(p: String, name: String, pic: String = "") {
     change { s -> s.edit(p) { o -> Names.device(name, o.name).let { o.copy(name = it, rename = it, pic = pic.ifEmpty { o.pic }) } } }
     val o = state.peer(p) ?: return
     say(p, msg("rename", "name" to o.name, "pic" to o.pic))
-    event("peer", "peer" to p)
+    event("peer", "peer" to p, "v" to version(p))
 }
 
 fun Hub.setKeep(p: String, mode: String) {
     if (mode !in MODES) return
     change { s -> s.edit(p) { it.copy(keep = mode, keepAt = now(), until = if (mode == "hour") now() + HOUR else null) } }
     state.peer(p)?.let { say(p, keepWords(it)) }
-    event("peer", "peer" to p)
+    event("peer", "peer" to p, "v" to version(p))
 }
 internal fun keepWords(o: Peer) = msg("keep", "mode" to o.keep, "at" to o.keepAt, "left" to o.until?.let { maxOf(0, it - now()) })
 
@@ -69,7 +79,7 @@ private fun Hub.takeKeep(p: String, v: JsonObject) {
     val mode = v.text("mode"); val at = v.count("at") ?: 0; val left = minOf(v.count("left") ?: HOUR, HOUR)
     if (mode !in MODES || at > now() + 2 * HOUR || at <= (state.peer(p)?.keepAt ?: return)) return
     change { s -> s.edit(p) { it.copy(keep = mode, keepAt = at, until = if (mode == "hour") now() + left else null) } }
-    event("peer", "peer" to p)
+    event("peer", "peer" to p, "v" to version(p))
 }
 
 /** Ends lines whose hour is over. */
@@ -77,6 +87,9 @@ internal fun Hub.watchHours() = state.peers.filter { it.line && it.until != null
 
 /** May this phone control that PC, or turn it off? The PC says so; here it only decides what the screen shows. */
 fun Hub.may(p: String, what: String) = what in allowed[p].orEmpty()
+
+/** The same for text messages. */
+fun Hub.wantsTexts(p: String) = wishTexts[p] == true
 
 /** Notifications go only to devices that asked for them. */
 fun Hub.wantsNotes(p: String) = wishes[p] == true

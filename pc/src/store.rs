@@ -29,6 +29,8 @@ pub struct Peer {
     pub rename: Option<String>,
     /// show its notifications here
     pub notes: bool,
+    /// show its text messages here
+    pub texts: bool,
     /// pointer, keys and media from there; turn off, restart, sleep, lock from there
     pub may_control: bool,
     pub may_power: bool,
@@ -96,6 +98,8 @@ pub struct State {
     pub log: Vec<Line>,
     /// the desktop's word for "this was allowed already"
     pub desk_token: Option<String>,
+    /// how bright the screen was before "dim for the night"
+    pub light_before: Option<u64>,
 }
 
 impl State {

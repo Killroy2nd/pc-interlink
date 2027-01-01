@@ -67,7 +67,7 @@ fn why(e: &zbus::Error) -> &'static str {
 }
 
 impl Hub {
-    fn may(&self, p: Fp, power: bool) -> bool {
+    pub(crate) fn may(&self, p: Fp, power: bool) -> bool {
         self.look(|s| s.peer(&p.hex()).is_some_and(|o| if power { o.may_power } else { o.may_control }))
     }
     /// The PC's switches. Off at first; only this PC can change them.
@@ -92,7 +92,7 @@ impl Hub {
     }
     pub fn remote_status(&self) -> Value {
         let c = self.remote.count.lock().unwrap();
-        json!({"portal": *self.remote.portal.lock().unwrap(), "power": c.as_ref().map(|c| json!({"do": c.what, "peer": c.peer.hex(), "left": left(c)}))})
+        json!({"portal": *self.remote.portal.lock().unwrap(), "power": c.as_ref().map(|c| json!({"do": c.what, "peer": c.peer.hex(), "left": left(c)})), "light": self.light_status()})
     }
 
     /// Messages of the remote. False: not one of them.
@@ -105,9 +105,11 @@ impl Hub {
                     self.power_undo("undone")
                 }
             }
-            "media_look" | "media" | "move" | "scroll" | "click" | "press" | "type" | "key" => {
+            "light" | "media_look" | "media" | "move" | "scroll" | "click" | "press" | "type" | "key" => {
                 if !self.may(p, false) {
                     self.say(p, json!({"t": "remote_is", "state": "off"}));
+                } else if t == "light" {
+                    self.light(Some(p), &v["set"], &v["do"])
                 } else if t == "media_look" {
                     let mut l = self.remote.looking.lock().unwrap();
                     if v["on"] == true { l.insert(p, Instant::now() + Duration::from_secs(45)) } else { l.remove(&p) };

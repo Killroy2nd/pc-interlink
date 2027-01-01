@@ -3,16 +3,16 @@
 Phone and PC, joined: files, notifications and a remote between an Android phone and a Linux PC, over your own Wi-Fi.
 No account, no server, no advertising, no counting.
 
-**State: an early version. It has not yet been tried on a real phone.** What is here passes its tests, which run the real PC program, the real phone code and a pretend Android and desktop. There are no finished downloads yet; you build it yourself.
+**State: an early version. It has not yet been tried on a real phone.** What is here passes its tests, which run the real PC program, the real phone code and a pretend Android and desktop. There are no finished downloads yet; you build it yourself, and for the PC one script does that.
 
 | | |
 |---|---|
 | ![PC window, Home](pictures/pc-home.png) | ![PC window, Files](pictures/pc-files.png) |
-| ![PC window, Messages](pictures/pc-messages.png) | ![PC window, Connection](pictures/pc-connection.png) |
+| ![PC window, Text messages](pictures/pc-messages.png) | ![PC window, Connection](pictures/pc-connection.png) |
 
 <p><img src="pictures/phone-connection.png" width="200" alt="Phone, Connection"> <img src="pictures/phone-media.png" width="200" alt="Phone, Media"> <img src="pictures/phone-touchpad.png" width="200" alt="Phone, Touchpad"> <img src="pictures/phone-power.png" width="200" alt="Phone, Power"></p>
 
-The devices and files in the pictures are invented.
+The devices, files and messages in the pictures are invented.
 
 ## Why it exists
 
@@ -23,10 +23,11 @@ To have more choice among the programs that link a phone and a PC, with files, c
 - **Files both ways.** One folder per device, a list of what went where, open it or show it in its folder. If the other side is away, files wait and go later; after a break they go on where they stopped.
 - **A connection you decide about:** until you leave home, for one hour, or always. One Reconnect button, and a plain reason when something is wrong.
 - **Notifications** of the phone on the PC, app by app, with an answer where the app offers one.
-- **Remote:** touchpad, keyboard, play, pause, next and volume, and lock, sleep, restart or turn off the PC with five seconds to undo.
+- **Text messages (SMS)** read and answered on the PC. No picture messages, no new conversations and no groups.
+- **Remote:** touchpad, keyboard, play, pause, next and volume, the brightness of the PC's screen (with one button to dim it for the night and back), and lock, sleep, restart or turn off the PC with five seconds to undo.
 - Battery level, ring the other device, send copied text, your own names for your devices.
 
-Notifications, remote and power are off until you switch them on.
+Notifications, text messages, remote and power are off until you switch them on.
 
 ## Build and install
 
@@ -37,7 +38,7 @@ git clone <address of this repository> pc-interlink
 cd pc-interlink
 ```
 
-### 1. The phone app
+### 1. The phone app (can wait)
 
 Needed: a JDK 21 (`JAVA_HOME`, or `javac` in the path) and the Android SDK with `ANDROID_HOME` pointing to it. With Google's [command line tools](https://developer.android.com/studio#command-line-tools-only), which ask you to accept Google's licence:
 
@@ -56,21 +57,27 @@ This gives `out/PC-Interlink-debug.apk`, signed with the debug key of your own P
 
 ### 2. The PC app
 
-Needed: Rust 1.89 or newer (tested with 1.101) and a C compiler; Python 3, PyGObject, GTK 4 and libadwaita. On Fedora: `gcc python3-gobject gtk4 libadwaita`; on Debian and Ubuntu: `gcc python3-gi gir1.2-gtk-4.0 gir1.2-adw-1`.
-
 ```
-dev/menu.sh          # builds, puts the finished app into out/app and an entry into your app menu
+./install.sh            # looks whether everything is there, builds, puts an entry into your app menu
+./install.sh --remove   # takes the entry away again
 ```
 
-Keep the folder where it is, the menu entry points into it. `dev/menu.sh --remove` takes the entry away again. Nothing is installed system-wide and nothing starts by itself. To run it without the menu entry: `cargo build --manifest-path pc/Cargo.toml`, then `python3 pc/window/app.py`.
+If something is missing it says what, with the command for your system (Fedora, Bazzite and Silverblue, Debian and Ubuntu), and changes nothing. Needed are Rust 1.89 or newer and a C compiler to build it; Python 3, PyGObject, GTK 4.16 or newer and libadwaita to run it. So the system must be about as new as Fedora 41, Debian 13 or Ubuntu 24.10; it has been built and run on Fedora 45 so far.
 
-Useful, if present: `wpctl` (WirePlumber) for the volume. Pointer and keys need a desktop with the "Remote Desktop" portal, such as GNOME or KDE Plasma.
+Keep the folder where it is, the menu entry points into it. Nothing is installed system-wide and nothing starts by itself. To run it without the menu entry: `cargo build --manifest-path pc/Cargo.toml`, then `python3 pc/window/app.py`.
+
+Useful, if present: `wpctl` (WirePlumber) for the volume, and [`ddcutil`](https://www.ddcutil.com) (GPL-2.0-or-later, a separate program that is only called) for the brightness of an outside monitor. It must work without a password for your user; laptops and the Steam Deck do not need it. With several monitors it sets the first one that ddcutil finds. Pointer and keys need a desktop with the "Remote Desktop" portal, such as GNOME or KDE Plasma.
 
 ### 3. Join them
 
 Open PC Interlink on the PC and follow it. If you did step 1 first, it offers the app to your phone as a QR code. You can also copy the APK over by cable. Android warns about apps from outside a store; for notifications it may also want *App info → three dots → Allow restricted settings*.
 
 If your PC has a firewall, it must let in TCP port 47110 from your home network, and UDP port 5353 (mDNS) for finding each other. Handing over the app by QR code uses a random TCP port while that page is open.
+
+## For launchers and scripts
+
+- **Open a page:** `python3 pc/window/app.py --open PAGE` with `home`, `files`, `messages`, `remote`, `connection` or `settings`. If the window is open already, that one shows the page. It only shows: nothing is sent, started or confirmed this way, and an unknown page is `home`.
+- **The state in one line:** while the window is open, `~/.local/share/pc-suite/status/connect.json` says how things are, without any names. What stands in it: [docs/build-on-it.md](docs/build-on-it.md#from-a-launcher-or-a-script).
 
 ## What the phone app asks for, and why
 
@@ -83,17 +90,20 @@ If your PC has a firewall, it must let in TCP port 47110 from your home network,
 | Camera | reading the QR code on the PC's screen | asked when you scan; the phone's own camera app works too |
 | Reading notifications | showing them on the PC | only if you switch it on, in Android's settings |
 
-No location, no contacts, no access to all your files.
+| Reading and sending SMS | showing and answering them on the PC | only when you switch text messages on |
+| Contacts | names instead of numbers beside the texts | only when you switch that on as well |
+
+No location, no access to all your files.
 
 ## What goes over the network
 
 Only connections between your own devices, in your own network. Nothing goes to the makers of this app or to anyone else.
 
-- **Between phone and PC:** one TCP connection, TLS 1.3 only. Inside it: names of the devices, battery level, the files you send, and, if switched on, notifications and remote orders.
+- **Between phone and PC:** one TCP connection, TLS 1.3 only. Inside it: names of the devices, battery level, the files you send, and, if switched on, notifications, text messages and remote orders.
 - **To find each other:** mDNS, readable by everybody in the same network. It carries a tag made from the device's certificate, its address and port; no names.
 - **Handing over the app:** while its page is open, the PC offers the APK at a secret address over plain HTTP, because phones refuse self-made certificates. In a network you do not trust, use a cable instead.
 
-What stays on the PC: your devices and their last addresses, settings, the names of files sent and received, and the PC's own key, in `~/.local/share/io.github.killroy2nd.PCInterlink` and `~/.config/io.github.killroy2nd.PCInterlink`. Notifications and copied text are not stored by this app; your desktop may keep notifications in its own list. One line about the state ("2 devices connected", never a name) goes into `~/.local/share/pc-suite/status/connect.json` while the window is open, for a launcher or panel that wants to show it.
+What stays on the PC: your devices and their last addresses, settings, the names of files sent and received, and the PC's own key, in `~/.local/share/io.github.killroy2nd.PCInterlink` and `~/.config/io.github.killroy2nd.PCInterlink`. Notifications, text messages and copied text are not stored by this app, they are only in its memory while it runs; your desktop may keep notifications in its own list. One line about the state ("2 devices connected", never a name) goes into `~/.local/share/pc-suite/status/connect.json` while the window is open, for a launcher or panel that wants to show it.
 
 ## How pairing and encryption work
 
@@ -111,7 +121,8 @@ The PC checks the switches for remote and power itself. A phone can only name on
 
 - Not yet tried on a real phone. Untested there: Android's key store, its TLS, its network search, and how well the line survives its sleep.
 - On the PC only tested with a pretend desktop: the real question for remote control, real players, real turning off.
-- No text messages on the PC yet (they are being worked on), no clipboard that follows by itself, no connection from outside your home.
+- Text messages have only been tried with a pretend phone so far. Each answer costs what a text costs; the phone sends at most 20 in ten minutes this way. Your PC also sees codes that arrive by SMS: leave it off if you do not want that.
+- No clipboard that follows by itself, no connection from outside your home.
 - Android hides some notifications, such as one-time codes, from apps like this one.
 - Some phone makers stop background apps whatever the settings say.
 - The PC program is built and tested on x86-64 only. No Flatpak yet, not on F-Droid, no Windows version.
@@ -127,7 +138,7 @@ What KDE Connect's public pages say, read on 1 January 2027, beside what is here
 | Systems | Linux, Android, Windows, macOS, iOS, SailfishOS [1] | Linux and Android |
 | Where to get it | distributions, Google Play, F-Droid and other stores [1] | build it yourself |
 | Files, notifications with answers, media, touchpad and keyboard, ring, battery | yes [2] [3] | yes |
-| Text messages on the PC | yes, SMS and MMS [2] | not yet |
+| Text messages on the PC | yes, SMS and MMS [2] | SMS only, answers only |
 | Shared clipboard | yes, with steps of its own for automatic syncing on Android 10 and newer [3] | only by pressing a button |
 | Browsing the phone's files, presentation remote, Bluetooth, use over a VPN | yes [2] [3] | no |
 | Commands on the PC | yes, your own ones, also to shut down or lock [2] [4] | no; lock, sleep, restart and turn off are built in |
@@ -144,6 +155,7 @@ Nobody has measured the two against each other, so there is no claim here that o
 ```
 cd pc && ../dev/run.sh cargo test && ../dev/run.sh cargo build && cd ..
 python3 tests/kinds.py                       # are all messages written down?
+python3 tests/install.py                     # install.sh on pretend systems
 dev/gradle.sh :core:test :tool:installDist   # the phone's side of the line
 dev/app-test.sh                              # the phone app in a pretend Android (Robolectric)
 dev/hard.sh                                  # PC with PC: cut lines, sleep, full disks, liars

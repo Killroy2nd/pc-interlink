@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Everything on the line that is not a file: names, how long to stay, battery, ringing,
-//! notifications, copied text. Notifications and texts are never written to the disk.
+//! notifications, text messages, copied text. What people write is never stored on the disk.
 use crate::hub::Hub;
 use crate::identity::Fp;
 use crate::names::{cut, device};
@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const NOTES: usize = 60;
+const TALKS: usize = 60;
 const HOUR: u64 = 3600;
 pub const CLIP_MAX: usize = 100_000;
 
@@ -16,6 +17,19 @@ pub const CLIP_MAX: usize = 100_000;
 pub struct Extras {
     pub battery: Option<(u64, bool)>,
     pub notes: Vec<Value>,
+    /// the version both sides of the line speak; 0: no hello yet
+    pub version: u64,
+    /// the list of conversations, newest first; None: nothing heard yet
+    pub texts: Option<Value>,
+}
+
+/// The highest version of the protocol this program speaks.
+pub const SPEAKS: u64 = 1;
+
+/// Both sides use the highest version that both know. Somebody newer is welcome: the newer one
+/// keeps to what the older one knows. Without a number, or with nonsense, it is the first version.
+pub fn agreed(v: &Value) -> u64 {
+    v.as_u64().filter(|v| *v > 0).unwrap_or(1).min(SPEAKS)
 }
 
 fn short(v: &Value, k: &str, max: usize) -> String {
@@ -60,6 +74,26 @@ impl Hub {
                     self.event(json!({"ev": "clip", "peer": peer, "text": text}))
                 }
             }
+            "texts" | "talk" | "text_sent" => {
+                if !self.look(|s| s.peer(&peer).is_some_and(|p| p.texts)) {
+                    return; // asked not to send any
+                }
+                let list = |f: &dyn Fn(&Value) -> Value| v["list"].as_array().into_iter().flatten().take(TALKS).map(f).collect::<Vec<_>>();
+                let t = v["t"].as_str().unwrap_or("");
+                let mut out = match t {
+                    "texts" => json!({"state": word(&v, "state"), "list": list(&|x| json!({"id": short(x, "id", 40), "who": short(x, "who", 120),
+                        "at": x["at"].as_u64().unwrap_or(0), "last": short(x, "last", 200), "me": x["me"] == true, "new": x["new"] == true, "answer": x["answer"] == true}))}),
+                    "talk" => json!({"id": short(&v, "id", 40), "more": v["more"] == true, "before": v["before"].as_u64(), "list": list(&|x| json!({"id": short(x, "id", 40),
+                        "at": x["at"].as_u64().unwrap_or(0), "text": short(x, "text", 4000), "me": x["me"] == true, "state": word(x, "state")}))}),
+                    _ => json!({"ref": short(&v, "ref", 40), "state": word(&v, "state"), "why": word(&v, "why")}),
+                };
+                if t == "texts" {
+                    rt.extras.lock().unwrap().texts = Some(out);
+                    out = json!({});
+                }
+                (out["ev"], out["peer"]) = (t.into(), peer.into());
+                self.event(out);
+            }
             "note" => {
                 if !self.look(|s| s.peer(&peer).is_some_and(|p| p.notes)) {
                     return; // asked not to send any
@@ -96,6 +130,7 @@ impl Hub {
 
     /// What a hello says about the other side: its name, its wishes.
     pub fn introduced(&self, p: Fp, hello: &Value) {
+        self.rt(p).extras.lock().unwrap().version = agreed(&hello["v"]);
         let fp = p.hex();
         let n = crate::pairing::peer_from(hello, p, None);
         let mut pending = None;
@@ -191,6 +226,18 @@ impl Hub {
         }
     }
 
+    /// Shall this device show its text messages here? The phone has its own switch for it too.
+    pub fn want_texts(&self, p: Fp, on: bool) {
+        self.change(|s| {
+            if let Some(o) = s.peer_mut(&p.hex()) {
+                o.texts = on
+            }
+        });
+        self.rt(p).extras.lock().unwrap().texts = None;
+        self.hello_again(p);
+        self.event(json!({"ev": "peer", "peer": p.hex()}));
+    }
+
     /// Shall this device send its notifications here?
     pub fn want_notes(&self, p: Fp, on: bool) {
         self.change(|s| {
@@ -203,5 +250,16 @@ impl Hub {
         }
         self.hello_again(p);
         self.event(json!({"ev": "peer", "peer": p.hex()}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn versions() {
+        for (v, n) in [(json!(1), 1), (json!(2), SPEAKS.min(2)), (json!(999_999), SPEAKS), (json!(0), 1), (json!(-3), 1), (json!(1.5), 1), (json!("2"), 1), (Value::Null, 1)] {
+            assert_eq!(agreed(&v), n, "{v}");
+        }
     }
 }

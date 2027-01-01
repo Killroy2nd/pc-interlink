@@ -111,7 +111,8 @@ object Link {
 
     fun seen(on: Boolean) { screenOn = on; hub?.attentive = on; LineService.search() }
     fun pref(k: String, or: Boolean): Boolean { beat; return prefs.getBoolean(k, or) }
-    fun pref(k: String, v: Any) { prefs.edit().apply { if (v is Boolean) putBoolean(k, v) else if (v is String) putString(k, v) else @Suppress("UNCHECKED_CAST") putStringSet(k, v as Set<String>) }.apply(); touch() }
+    /** Writes. Not called pref: with a Boolean the reading one above would be taken without a word. */
+    fun keep(k: String, v: Any) { prefs.edit().apply { if (v is Boolean) putBoolean(k, v) else if (v is String) putString(k, v) else @Suppress("UNCHECKED_CAST") putStringSet(k, v as Set<String>) }.apply(); touch() }
 
     // ---- what happens on the line ----
 
@@ -127,9 +128,9 @@ object Link {
                 "failed" -> if (pairing?.step != 3) pairing = pairing?.copy(step = 1, why = e.text("why"), busy = false)
             }
             "line" -> if (e.text("state") == "on") { LineService.it?.battery(p); Notes.it?.sendAll(p) } else { LineService.search(); Far.state.remove(p); Far.media.remove(p); if (Far.count?.peer == p) Far.count = null }
-            "want" -> Notes.it?.sendAll(p)
+            "want" -> { Notes.it?.sendAll(p); if (Texts.on()) Texts.set() else Texts.tell(p) }
             "clip" -> { clip = p to e.text("text"); if (!screenOn) notify(2, "files", "Copied text from ${name(p)}", "Tap to put it into your clipboard", open()) }
-            "msg" -> Far.heard(p, name(p), e["msg"] as JsonObject)
+            "msg" -> (e["msg"] as JsonObject).let { v -> if (!Texts.heard(p, v)) Far.heard(p, name(p), v) }
             "ring" -> ring(e.yes("on"), name(p))
             "note_answer" -> Notes.it?.answer(e.text("id"), e.text("text"))
             "note_close" -> Notes.it?.close(e.text("id"))

@@ -59,6 +59,11 @@ def enter():
     os.environ['DBUS_SYSTEM_BUS_ADDRESS'] = os.environ['DBUS_SESSION_BUS_ADDRESS'] = 'unix:path=/mnt/no-bus'
     for s in ('/run/dbus/system_bus_socket', '/var/run/dbus/system_bus_socket', '/run/systemd/private', f'/run/user/{os.environ.get("SUDO_UID", 1000)}/bus'):
         assert not os.path.exists(s), s + ' of the real PC can be reached'
+    # the same for the brightness: no lamp and no ddcutil of the real PC, whatever a test asks for
+    if os.path.isdir('/sys/class/backlight'): sh('mount -t tmpfs t /sys/class/backlight')
+    open('/mnt/none', 'w').write('#!/bin/sh\necho "Display not found"; exit 1\n'); os.chmod('/mnt/none', 0o755)
+    for d in {os.path.realpath(p) for p in os.environ['PATH'].split(':') + ['/usr/bin', '/usr/local/bin', '/bin']}:
+        if os.path.exists(f := d + '/ddcutil'): sh(f'mount --bind /mnt/none {f}'); assert open(f).read() == open('/mnt/none').read(), f
     sh('ip link add br0 type bridge'); sh('ip link set br0 up')
 
 

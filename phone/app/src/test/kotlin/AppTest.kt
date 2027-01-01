@@ -27,7 +27,7 @@ import java.security.cert.X509Certificate
 import kotlin.concurrent.thread
 
 /** Runs the real app without a phone: its screens, its own TLS, and a PC played by the same line code. */
-@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @Setup(sdk = [36], qualifiers = "w411dp-h891dp-night-420dpi", application = TestApp::class)
+@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @Setup(sdk = [36], qualifiers = "w411dp-h891dp-night-420dpi", application = TestApp::class, shadows = [PretendModem::class])
 class AppTest {
     @get:Rule val r = createAndroidComposeRule<MainActivity>()
     private val out = File(System.getProperty("pictures")!!).apply { mkdirs() }
@@ -76,8 +76,27 @@ class AppTest {
         tap("Settings"); until("My devices"); Link.word = null; shot("10-settings"); r.onNodeWithContentDescription("Rename Workbench").performClick(); settle(); shot("11-rename"); r.onNode(hasSetTextAction()).performTextReplacement("Bench"); tap("Save"); until("new name on the PC") { pc.state.name == "Bench" }; pc.setMe("Workbench")
         scroll("Like the phone"); shot("12-settings-below"); tap("Light"); tap("Home"); top(); shot("13-home-light"); tap("Settings"); scroll("Like the phone"); tap("Dark")
         tap("Messages"); until("Notifications"); shot("14-messages")
+        tap("Notifications"); until("the switch is kept") { Link.prefs.getBoolean("notes", false) }; Link.keep("notes", false); Link.word = null
+        tap("Settings"); scroll("Tell me when a file arrives"); tap("Tell me when a file arrives"); until("kept too") { !Link.prefs.getBoolean("tell", true) }; tap("Tell me when a file arrives"); until("and on again") { Link.prefs.getBoolean("tell", false) }; tap("Messages")
         tap("Workbench"); until("Connection"); shot("15-connection"); scroll("For one hour"); tap("For one hour"); until("hour on both") { pc.state.peers[0].keep == "hour" }
         scroll("Turn off now"); tap("Turn off now"); top(); until("You turned the line off"); shot("16-turned-off"); tap("Turn on again"); until("on again") { Link.isOn(it_) && pc.isOn(me) }
+        // ---- text messages, with pretend ones in Android's own list
+        val me_ = Shadows.shadowOf(r.activity.application); fun heard(t: String) = events.mapNotNull { it["msg"] as? JsonObject }.filter { it.text("t") == t }
+        fun want(t: Boolean) = pc.say(me, JsonObject(msg("hello", "name" to "Workbench", "kind" to "pc") + ("want" to msg("x", "texts" to t))))
+        PretendSms.add("7", "+15550101", 1, "Did you find the long ladder?", 1000); PretendSms.add("7", "+15550101", 2, "Yes, behind the shed.", 2000); PretendSms.add("8", "PARCELS", 1, "Your code is 4711", 3000); PretendSms.add("7", "+15550101", 1, "Great! Saturday?", 4000)
+        events.clear(); want(true); until("says off") { heard("texts").lastOrNull()?.text("state") == "off" }; assertFalse(heard("texts").toString().contains("ladder"))
+        pc.say(me, msg("texts_open", "id" to "7")); pc.say(me, msg("text_send", "ref" to "evil", "id" to "7", "text" to "no")); until("refused") { heard("text_sent").any { it.text("why") == "off" } }; assertTrue(heard("talk").isEmpty())
+        tap("Home"); tap("Messages"); until("Text messages"); shot("28-texts-off"); tap("Text messages"); until("list") { heard("texts").last().text("state") == "ready" }
+        val l = heard("texts").last()["list"]!!.jsonArray.map { it.jsonObject }; assertEquals(listOf("7", "8"), l.map { it.text("id") }); assertEquals("+15550101", l[0].text("who")); assertTrue(l[0].yes("answer") && !l[1].yes("answer")); until("With names from my contacts"); shot("29-texts-on")
+        me_.grantPermissions(android.Manifest.permission.READ_CONTACTS); tap("With names from my contacts"); until("name") { heard("texts").last()["list"]!!.jsonArray[0].jsonObject.text("who") == "Ines" }
+        pc.say(me, msg("texts_open", "id" to "7")); until("talk") { heard("talk").isNotEmpty() }; assertEquals(listOf("Did you find the long ladder?", "Yes, behind the shed.", "Great! Saturday?"), heard("talk").last()["list"]!!.jsonArray.map { it.jsonObject.text("text") })
+        fun last() = Shadows.shadowOf(r.activity.getSystemService(android.telephony.SmsManager::class.java)).lastSentMultipartTextMessageParams
+        pc.say(me, msg("text_send", "ref" to "r1", "id" to "7", "text" to "Saturday is fine")); until("handed to Android") { last() != null }; assertEquals("+15550101", last().destinationAddress); assertEquals("Saturday is fine", last().parts.joinToString(""))
+        last().sentIntents.forEach { it.send(android.app.Activity.RESULT_OK) }; until("sent") { heard("text_sent").any { it.text("ref") == "r1" && it.text("state") == "sent" } }
+        val before = last(); pc.say(me, msg("text_send", "ref" to "r1", "id" to "7", "text" to "Saturday is fine")); pc.say(me, msg("text_send", "ref" to "r2", "id" to "8", "text" to "hello")); pc.say(me, msg("text_send", "ref" to "r3", "id" to "99", "text" to "hello")); until("nobody there") { heard("text_sent").count { it.text("why") == "nobody" } == 2 }; assertSame(before, last())
+        repeat(25) { pc.say(me, msg("text_send", "ref" to "m$it", "id" to "7", "text" to "again")) }; until("held back") { heard("text_sent").count { it.text("why") == "many" } == 6 }
+        PretendSms.add("8", "PARCELS", 1, "It is at the door", 9000); r.activity.contentResolver.notifyChange(android.net.Uri.parse("content://sms"), null); settle(); ShadowLooper.idleMainLooper(500, java.util.concurrent.TimeUnit.MILLISECONDS); until("new one") { heard("texts").last()["list"]!!.jsonArray[0].jsonObject.text("last") == "It is at the door" }
+        tap("Text messages"); until("off again") { heard("texts").last().text("state") == "off" }; want(false); settle(); Link.word = null; tap("Home")
         // ---- the remote
         fun may(c: Boolean, p: Boolean) = pc.say(me, JsonObject(msg("hello", "name" to "Workbench", "kind" to "pc") + ("may" to msg("x", "control" to c, "power" to p))))
         fun told_(t: String) = events.mapNotNull { it["msg"] as? JsonObject }.filter { it.text("t") == t }
@@ -92,6 +111,11 @@ class AppTest {
         fun press(d: String) { r.onNodeWithContentDescription(d).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); settle() }
         press("Pause"); press("Next"); until("both heard") { told_("media").map { it.text("do") + it.text("id") } == listOf("togglea", "nexta") }
         r.onNodeWithContentDescription("Volume of Workbench").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(25f) }; until("volume") { told_("media").last().count("vol") == 25L }
+        until("asks for the brightness") { told_("light").size == 1 }; assertTrue(!sees("Dim for the night"))
+        is_("light_is", "state" to "ready", "pct" to 70, "night" to "dim", "why" to ""); until("Dim for the night"); r.onNode(hasScrollAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, 3000f) }; settle(600); shot("24-media-light"); tap("Dim for the night"); until("dim") { told_("light").last().text("do") == "dim" }
+        r.onNodeWithContentDescription("Brightness of Workbench").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1f) }; until("never below 5") { told_("light").last().count("set") == 5L }
+        is_("light_is", "state" to "ready", "pct" to 10, "night" to "back", "why" to ""); until("Back as before"); tap("Back as before"); until("back") { told_("light").last().text("do") == "back" }
+        is_("light_is", "state" to "missing", "pct" to null, "night" to "", "why" to "no_monitor"); until("No screen on Workbench"); shot("24-media-no-light")
         tap("Touchpad"); until("Slide to move"); until("looks no more") { told_("media_look").last().yes("on") == false }; shot("25-touchpad"); val pad = r.onNodeWithContentDescription("Touchpad")
         pad.performTouchInput { down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(20f, 10f), 16) }; up() }; until("moved") { told_("move").sumOf { it["x"]!!.jsonPrimitive.double } > 50 }; assertTrue(told_("press").isEmpty() && told_("click").isEmpty())
         pad.performTouchInput { down(center); advanceEventTime(60); up() }; settle(600); until("one click") { told_("press").map { it.yes("on") } == listOf(true, false) }
@@ -125,7 +149,7 @@ fun testIdentity(f: File): Identity {
     val k = KeyStore.getInstance("PKCS12").apply { f.inputStream().use { load(it, "only-for-tests".toCharArray()) } }
     return Identity(k.getCertificate("me") as X509Certificate, k.getKey("me", "only-for-tests".toCharArray()) as PrivateKey)
 }
-class TestApp : android.app.Application() { override fun onCreate() { super.onCreate(); org.robolectric.Robolectric.buildContentProvider(PretendMedia::class.java).create("media"); Link.identity = { testIdentity(File(filesDir, "me.store")) }; Link.start(this) } }
+class TestApp : android.app.Application() { override fun onCreate() { super.onCreate(); Shadows.shadowOf(this).grantPermissions(android.Manifest.permission.READ_SMS, android.Manifest.permission.SEND_SMS) /* Android remembers the first answer, therefore so early */; org.robolectric.Robolectric.buildContentProvider(PretendMedia::class.java).create("media"); org.robolectric.Robolectric.buildContentProvider(PretendSms::class.java).create("sms"); org.robolectric.Robolectric.buildContentProvider(PretendNames::class.java).create("com.android.contacts"); Shadows.shadowOf(packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY, true); Link.identity = { testIdentity(File(filesDir, "me.store")) }; Link.start(this) } }
 
 /** Behaves like Android's own list of files: unfinished ones are marked, a taken name gets a number. */
 class PretendMedia : android.content.ContentProvider() {
@@ -142,3 +166,18 @@ class PretendMedia : android.content.ContentProvider() {
     override fun query(u: android.net.Uri, p: Array<String>?, w: String?, a: Array<String>?, o: String?) = android.database.MatrixCursor(arrayOf("_display_name", "_size", "date_modified", "relative_path", "is_pending")).apply { f(u)?.let { addRow(arrayOf<Any>(it.v.getAsString("_display_name"), it.disk.length(), 1L, it.v.getAsString("relative_path") + "/", it.v.getAsInteger("is_pending"))) } }
     override fun openFile(u: android.net.Uri, m: String): android.os.ParcelFileDescriptor = android.os.ParcelFileDescriptor.open((f(u) ?: throw java.io.FileNotFoundException()).disk, android.os.ParcelFileDescriptor.parseMode(m))
 }
+
+abstract class ReadOnly : android.content.ContentProvider() {
+    override fun onCreate() = true; override fun getType(u: android.net.Uri) = null; override fun insert(u: android.net.Uri, v: android.content.ContentValues?) = null
+    override fun update(u: android.net.Uri, v: android.content.ContentValues?, w: String?, a: Array<String>?) = 0; override fun delete(u: android.net.Uri, w: String?, a: Array<String>?) = 0
+}
+class PretendSms : ReadOnly() {
+    companion object { private val all = java.util.concurrent.CopyOnWriteArrayList<Array<Any?>>(); fun add(talk: String, number: String, type: Int, text: String, at: Long) { all.add(arrayOf(all.size + 1, talk, number, at, text, type, 0)) } }
+    /** like some phones: does not know which SIM card */
+    override fun query(u: android.net.Uri, p: Array<String>?, w: String?, a: Array<String>?, o: String?): android.database.Cursor { require("sub_id" !in p!!) { "no such column" }
+        return android.database.MatrixCursor(p).apply { all.filter { (w == null || it[1] == a!![0]) && (w?.contains("date<") != true || (it[3] as Long) < a!![1].toLong()) }.sortedByDescending { it[3] as Long }.forEach(::addRow) } }
+}
+class PretendNames : ReadOnly() { override fun query(u: android.net.Uri, p: Array<String>?, w: String?, a: Array<String>?, o: String?) = android.database.MatrixCursor(arrayOf("display_name")).apply { if (u.lastPathSegment == "+15550101") addRow(arrayOf("Ines")) } }
+/** Takes a text apart as a modem would, here always into one piece. */
+@org.robolectric.annotation.Implements(android.telephony.SmsManager::class)
+class PretendModem : org.robolectric.shadows.ShadowSmsManager() { @org.robolectric.annotation.Implementation fun divideMessage(t: String): ArrayList<String> = arrayListOf(t) }

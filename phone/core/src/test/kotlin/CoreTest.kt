@@ -17,6 +17,11 @@ class CoreTest {
         for (i in 0 until 10_000) { var n = i; val s = buildString { repeat(4) { append(parts[n % 10]); n /= 10 } }; val c = Names.clean(s); assertTrue(c.isNotEmpty() && '/' !in c && c[0] != '.', "$s $c") }
     }
 
+    @Test fun theSmallerVersionCounts() {
+        for ((v, n) in listOf<Pair<Any?, Long>>(1 to 1L, 2 to minOf(SPEAKS, 2L), 999_999 to SPEAKS, 0 to 1L, -3 to 1L, 1.5 to 1L, "2" to 1L, null to 1L)) assertEquals(n, agreed(json(v)), "$v")
+        assertEquals(1L, agreed(null)); assertEquals(1L, agreed(json(listOf<Int>())))
+    }
+
     @Test fun framesThereAndBack() {
         val o = ByteArrayOutputStream()
         o.put(Msg(msg("offer", "name" to "Ä 漢字 🙂\n"))); o.put(Piece("07".repeat(16), 1L shl 40, ByteArray(MAX_PIECE) { 5 }))

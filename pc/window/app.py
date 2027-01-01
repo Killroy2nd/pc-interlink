@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The window of PC Interlink. Shows what the background program knows and passes on what the user wants."""
-import json, os, re, sys, time
+import json, os, re, sys, time, uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import look, qr
 from give import Give
@@ -20,6 +20,7 @@ PAIR_FAIL = {'refused_here': 'You said the words differ. Nothing was linked.', '
 POWERING = {'sleep': 'sends this PC to sleep', 'restart': 'restarts this PC', 'off': 'turns this PC off'}
 HERE = os.path.dirname(os.path.abspath(__file__))
 APK = next((p for p in (HERE + '/phone.apk', HERE + '/../../out/PC-Interlink-debug.apk') if os.path.exists(p)), None)
+UNSENT = {'signal': 'The phone has no signal', 'many': 'Too many in ten minutes, the phone holds them back', 'off': 'Turned off on the phone', 'nobody': 'Nobody can be reached there', 'long': 'Too long for a text message'}
 V, H = Gtk.Orientation.VERTICAL, Gtk.Orientation.HORIZONTAL
 
 
@@ -70,6 +71,11 @@ def folder_words(p):
     p = str(p); p = p[len(HOME) + 1:] if p.startswith(HOME + '/') else p.strip('/')
     return ' / '.join(x for x in p.split('/') if x) or '/'
 
+DARK = {'no_monitor': 'No screen here lets its brightness be set from a program. Some monitors have a switch for it in their own menu, called DDC/CI.',
+        'no_tool': 'For an outside monitor this needs the small program ddcutil, which is not installed here.',
+        'no_access': 'ddcutil is here, but your user may not reach the monitor. Its guide says how to allow it.',
+        'failed': 'The screen did not take it. Maybe it is asleep.'}
+
 
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app, client, prefs, prefs_file):
@@ -78,6 +84,7 @@ class Window(Gtk.ApplicationWindow):
         self.c, self.prefs, self.prefs_file = client, prefs, prefs_file
         self.s, self.page, self.filter, self.pick, self.edit, self.sheet, self.pairing, self.toast_ = None, 'home', 'all', None, None, None, None, None
         self.moving, self.bars, self.ropes, self.sig, self.code, self.ringing, self.names = {}, {}, {}, None, None, False, {}
+        self.inbox, self.talk, self.talks, self.drafts, self.going, self.end_at = 'texts', None, {}, {}, [], None  # text messages: only in here, never in a file
         self.gift = None; self.status = Status(); GLib.timeout_add(1000, self._second)
         self.over = css(Gtk.Overlay(), 'pcc'); self.base = Gtk.Overlay(); self.over.set_child(self.base); self.set_child(self.over)
         self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, hexpand=True, vexpand=True)
@@ -90,14 +97,15 @@ class Window(Gtk.ApplicationWindow):
     # ---- state ----
 
     def on_state(self, s):
-        self.s = s
+        old, self.s = self.s, s
+        self._texts_changed(old, s)
         if s:
             ids = {x['id'] for x in s['outs'] + s['ins']}
             self.moving = {k: v for k, v in self.moving.items() if k in ids}
             if self.pick not in [p['fp'] for p in s['peers']]: self.pick = None
             # stays with one device: a file must not go to another one because the line to the first just broke
             if not self.pick: self.pick = next((p['fp'] for p in s['peers'] if p['state'] == 'on'), None)
-        self.draw()
+        self.draw(); self._light_now()
 
     def on_event(self, e):
         kind = e['ev']
@@ -118,6 +126,8 @@ class Window(Gtk.ApplicationWindow):
                 self.say(f'{e["name"]}: ' + PROBLEM.get(e['why'], PROBLEM['bad']).format(n='this PC' if e['in'] else n), *([] if e['in'] else [('Show', lambda: self.go('files'))]))
         elif kind == 'pair' and self.pairing: self._pair_event(e)
         elif kind == 'note': self.desktop(f'{e["note"]["app"]}: {e["note"]["title"]}', e['note']['text'])
+        elif kind == 'talk': self._talk(e)
+        elif kind == 'text_sent': self._sent(e)
         elif kind == 'clip': self.say(f'Copied text from {self.name_of(e["peer"])}', ('Put it into my clipboard', lambda: self.get_clipboard().set(e['text'])))
         elif kind == 'ring' and e['on']: self.say(f'{self.name_of(e["peer"])} is looking for this PC'); self.get_display().beep(); self.present()
         elif kind == 'line' and e['state'] == 'on': self.ringing = False
@@ -147,13 +157,14 @@ class Window(Gtk.ApplicationWindow):
         """Builds the page again if anything on it changed. While a name is being typed only the user's own clicks do that."""
         if self.edit and self.edit[0] == self.page and not force and not self.pairing: return
         s = self.s and {k: v for k, v in self.s.items() if k != 'log' or self.page == 'connection'}
-        sig = json.dumps([s, self.page, self.filter, self.pick, self.edit, self.sheet, self.pairing, sorted(self.moving), self.ringing, self.prefs, self.code, int(time.time() / 60)], default=str)
+        if s: s['remote'] = {**s['remote'], 'light': (self.light() or {}) | {'pct': None}}  # the slider is moved in place, not built again
+        sig = json.dumps([s, self.page, self.filter, self.pick, self.edit, self.sheet, self.pairing, sorted(self.moving), self.ringing, self.prefs, self.code, int(time.time() / 60), self.inbox, self.talk, self.going, {' '.join(k): v for k, v in self.talks.items()}], default=str)
         if sig == self.sig and not force: return
         self.sig = sig; self.bars = {}
         for r in self.ropes.values():
             if r.get_parent(): r.get_parent().remove(r)
         at = self.scroll.get_vadjustment().get_value(); same = getattr(self, 'drawn', None) == self.page; self.drawn = self.page
-        focus = self._focus_name()
+        focus = self._focus_name(); at_ = (lambda w: w.get_position() if isinstance(w, Gtk.Entry) else None)(focus and self.find(focus))
         self._rail()
         body = getattr(self, 'page_' + self.page)() if self.s else self.waiting(); css(body, 'page'); self.scroll.set_child(body)
         GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(at if same else 0) and False)
@@ -162,7 +173,9 @@ class Window(Gtk.ApplicationWindow):
         count = self.s and self.s['remote']['power']; self._layer('power', self._dim(self.count_page(count)) if count else None)
         over = bool(self.pairing or self.sheet or count); self.base.set_can_target(not over); self.base.set_can_focus(not over)
         for m in self.moving.values(): self._progress(m)
-        if focus and (w := self.find(focus)): w.grab_focus()
+        if focus and (w := self.find(focus)):
+            w.grab_focus()
+            if at_ is not None and isinstance(w, Gtk.Entry): w.set_position(at_)
     def _focus_name(self):
         w = self.get_focus()
         while w and not w.get_name().startswith('do-'): w = w.get_parent()
@@ -213,7 +226,9 @@ class Window(Gtk.ApplicationWindow):
     def set(self, **k):
         for a, v in k.items(): setattr(self, a, v)
         self.draw(True)
-    def go(self, page): self.set(page=page if page in PAGES else 'home', edit=None, sheet=None)
+    def go(self, page):
+        self.set(page=page if page in PAGES else 'home', edit=None, sheet=None)
+        if self.page == 'remote': self.c.ask('light')
 
     def _rail(self):
         while w := self.rail.get_first_child(): self.rail.remove(w)
@@ -339,6 +354,7 @@ class Window(Gtk.ApplicationWindow):
     def page_messages(self):
         p = self.peer()
         if not p: return self.no_device()
+        if self.inbox == 'texts': return self.page_texts(p)
         n = p['name']
         if not p['notes_on']:
             left = col(text('Notifications are off', 'cond h2'), text(f'{n} keeps them to itself. Turn them on and they show up here while you are connected. Nothing is stored on this PC.', 'soft'), start(self.button('Turn on', 'notes-on', lambda: self.c.do('notes', peer=p['fp'], on=True), c='go')), c='card', x=True)
@@ -347,8 +363,112 @@ class Window(Gtk.ApplicationWindow):
                         self._top(self.button(None, f'gone-{i}', lambda x=x: self.clear_note(p, x), icon='x', tip='Clear', c='ico')), c='card') for i, x in enumerate(p['notes'])]
             left = col(*rows or [css(text('Nothing new.' if p['state'] == 'on' else 'Nothing here. They come back when you are connected.', 'soft'), 'card')], x=True)
         right = col(list_(self.switch(p['notes_on'], 'notes', lambda on: self.c.do('notes', peer=p['fp'], on=on), 'Show notifications', 'From ' + n), c='card list'), text(f'Which apps may send theirs is set on {n}.', 'soft small')); right.set_size_request(330, -1); self._top(right)
+        return self._inbox(p, box(left, right, gap=18))
+    def _inbox(self, p, body):
         who = self.segment('of', [(d['fp'], d['name'][:16]) for d in self.peers()[:4]], p['fp'], lambda k: self.set(pick=k)) if len(self.peers()) > 1 else None
-        return col(box(text('Messages', 'cond h1', x=True), who), box(left, right, gap=18), gap=18)
+        return col(box(text('Messages', 'cond h1', x=True), who, self.segment('inbox', [('texts', 'Texts'), ('notes', 'Notifications')], self.inbox, lambda k: self.set(inbox=k, edit=None))), body, gap=18)
+
+    # ---- text messages ----
+
+    def page_texts(self, p):
+        n = p['name']; t = p['texts'] or {}; l = t.get('list', []); card = lambda *k: css(col(*k, gap=12), 'card')
+        flip = lambda on: (self._forget_texts(p['fp']), self.c.do('texts', peer=p['fp'], on=on))
+        if not p['texts_on']:
+            return self._inbox(p, card(text('Text messages are off', 'cond h2'), text(f'Turn them on and you can read and answer the texts of {n} here while it is connected. This PC keeps no copy: when {n} goes, they are gone from the screen too.', 'soft'), start(self.button('Turn on', 'texts-on', lambda: flip(True), c='go'))))
+        if p['state'] != 'on': body = card(text('Not connected', 'cond h2'), text(f'The texts are on {n}. They show up here as soon as it is connected.', 'soft'))
+        elif t.get('state') == 'off': body = card(text(f'Now turn them on in {n} too', 'cond h2'), text(f'There: {APP["name"]}, Messages, Text messages. The phone asks you for permission then.', 'soft'))
+        elif t.get('state') == 'denied': body = card(text(f'{n} may not read its texts', 'cond h2'), text(f'The permission is missing. On {n}: {APP["name"]}, Messages, turn on Text messages.', 'soft'))
+        elif t.get('state') != 'ready': body = card(text('Waiting for the texts …' if not t else 'The phone could not read its texts', 'cond h2'), text('Usually takes a moment.' if not t else 'Press Reconnect on the page Connection to try again.', 'soft'))
+        elif not l: body = card(text('No texts yet', 'cond h2'), text(f'There are none on {n}.', 'soft'))
+        else: body = self._two(p, l)
+        foot = col(list_(self.switch(True, 'texts', flip, 'Show text messages on this PC', 'This PC keeps no copy'), c='card list'), text('Chats of the newer kind (RCS), pictures and group messages are closed to other apps. Answer those under Notifications.', 'soft small'), gap=8)
+        r = self._inbox(p, body); r.append(foot); return r
+    def _two(self, p, l):
+        k = next((x for x in l if x['id'] == self.talk), None)
+        if not k: k = l[0]; self.talk = k['id']
+        if (p['fp'], k['id']) not in self.talks: self.talks[p['fp'], k['id']] = None; self._open(p['fp'], k['id'])
+        rows = []
+        for i, x in enumerate(l):
+            at = when(x['at']); at = at.split(', ')[1] if at.startswith('today') else at.split(',')[0]
+            b = css(Gtk.Button(name=f'do-talk-{i}', child=box(ava(x['who']), middle(col(box(text(x['who'], 'b', cut=True, x=True), text(at, 'soft small'), gap=8), text(('You: ' if x['me'] else '') + x['last'].replace('\n', ' '), 'small' + (' b' if x['new'] else ' soft'), cut=True), gap=0, x=True)), gap=12)), 'thread' + (' on' if x is k else ''))
+            b.connect('clicked', lambda _, x=x: (setattr(self, 'end_at', None), self._open(p['fp'], x['id']), self.set(talk=x['id']))); rows.append(b)
+        names = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=css(col(*rows, gap=4), 'threads'), vexpand=True); names.set_size_request(290, -1)
+        w = self.talks[p['fp'], k['id']]; say = []
+        if w and w['more']: say.append(center(self.button('Show older ones', 'older', lambda: self._open(p['fp'], k['id'], w['list'][0]['at']), c='line')))
+        day = None
+        for m in (w or {'list': []})['list']:
+            d = time.strftime('%A, %d %B', time.localtime(m['at']))
+            if d != day: say.append(center(text(d, 'soft small', center=True))); day = d
+            say.append(self._bubble(m['text'] or 'A message without words', m['me'], {'sending': 'On its way …', 'failed': 'Not sent'}.get(m['state']) or time.strftime('%H:%M', time.localtime(m['at']))))
+        for i, g in enumerate(x for x in self.going if x['peer'] == p['fp'] and x['id'] == k['id']):
+            say.append(self._bubble(g['text'], True, 'On its way …' if g['state'] == 'sending' else g['why']))
+            if g['state'] != 'sending':
+                r = box(self.button('Try again', f'again-{i}', lambda g=g: (self.going.remove(g), self._answer(p['fp'], k['id'], g['text']))), self.button('Drop it', f'drop-{i}', lambda g=g: (self.going.remove(g), self.draw(True)), c='line'), gap=8); r.set_halign(Gtk.Align.END); say.append(r)
+        if not w: say.append(text('One moment …', 'soft'))
+        inner = col(box(y=True), *say, gap=8); pane = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=inner, vexpand=True)
+        a = pane.get_vadjustment(); back = self.end_at  # how far from the end the reader was
+        def settle(*_):
+            if pane.get_root(): a.set_value(a.get_upper() - a.get_page_size() - (back or 0)); pane.seen = True
+            return False
+        # afterwards, not while the sizes are being worked out: that would move the bar and not the words
+        a.connect('changed', lambda _: GLib.idle_add(settle)); a.connect('value-changed', lambda a: setattr(self, 'end_at', a.get_upper() - a.get_page_size() - a.get_value()) if pane.get_root() and getattr(pane, 'seen', False) else None)
+        key = (p['fp'], k['id'])
+        if k['answer']:
+            e = Gtk.Entry(text=self.drafts.get(key, ''), max_length=1500, hexpand=True, name='do-reply', placeholder_text='Answer ' + k['who']); e.update_property([Gtk.AccessibleProperty.LABEL], ['Answer ' + k['who']])
+            go = lambda *_: self._answer(p['fp'], k['id'], e.get_text()); e.connect('activate', go); e.connect('changed', lambda e: self.drafts.__setitem__(key, e.get_text())); low = box(e, self.button('Send', 'reply-send', go, c='go'))
+        else: low = text('This sender or group cannot be answered from here.', 'soft')
+        right = css(col(text(k['who'], 'cond h2', cut=True), pane, low, gap=10, x=True), 'talk')
+        r = box(names, right, c='card two', gap=0, y=True); r.set_size_request(-1, 440); return r
+    def _bubble(self, t, me, sub):
+        l = text(t, 'bub' + (' me' if me else ''), width=46); l.set_selectable(True); l.set_can_focus(False); l.set_halign(Gtk.Align.END if me else Gtk.Align.START)
+        s = text(sub, 'soft small'); s.set_halign(l.get_halign()); return col(l, s, gap=2)
+    def _open(self, fp, id, before=None): self.c.ask('say', peer=fp, msg={'t': 'texts_open', 'id': id, 'before': before})
+    def _talk(self, e):
+        k = (e['peer'], e['id']); old = self.talks.get(k)
+        if k not in self.talks or not any(p['fp'] == k[0] and p['texts_on'] and p['state'] == 'on' for p in self.peers()): return
+        new = e['list']
+        if old:
+            ids = {m['id'] for m in new}; first = new[0]['at'] if new else 0
+            rest = [m for m in old['list'] if m['id'] not in ids and (e['before'] is not None or m['at'] <= first)]  # fresh ones replace, older ones stay
+            new = sorted(rest + new, key=lambda m: m['at']); more = e['more'] if e['before'] is not None or not rest else old['more']
+        else: more = e['more']
+        self.talks[k] = {'list': new[-1000:], 'more': more}
+    def _answer(self, fp, id, t):
+        t = t.strip()
+        if not t: return
+        g = {'ref': uuid.uuid4().hex, 'peer': fp, 'id': id, 'text': t, 'state': 'sending', 'why': ''}; self.going.append(g); self.drafts.pop((fp, id), None); self.end_at = None
+        def told(ok):
+            if ok is not True: g.update(state='failed', why='Not connected'); self.draw(True)
+        self.c.ask('say', told, peer=fp, msg={'t': 'text_send', 'ref': g['ref'], 'id': id, 'text': t}); self.draw(True)
+    def _sent(self, e):
+        g = next((g for g in self.going if g['ref'] == e['ref'] and g['peer'] == e['peer']), None)
+        if not g: return
+        if e['state'] == 'sent': self.going.remove(g); self._open(g['peer'], g['id'])
+        elif e['state'] == 'failed': g.update(state='failed', why='Not sent. ' + UNSENT.get(e['why'], 'The phone could not send it'))
+        self.draw()
+    def _forget_texts(self, fp):
+        for d in (self.talks, self.drafts):
+            for k in [k for k in d if k[0] == fp]: del d[k]
+        self.going = [g for g in self.going if g['peer'] != fp]
+    def _texts_changed(self, old, s):
+        """Something new in the list: read the open conversation again, tell about what came in."""
+        was = {p['fp']: p for p in (old or {}).get('peers', [])}
+        for p in (s or {}).get('peers', []):
+            if p['state'] != 'on' or not p['texts_on']:
+                for k in [k for k in self.talks if k[0] == p['fp']]: del self.talks[k]
+                for g in self.going:
+                    if g['peer'] == p['fp'] and g['state'] == 'sending': g.update(state='failed', why=f'The line broke. Look on {p["name"]} whether it went out')
+                continue
+            a = (was.get(p['fp'], {}).get('texts') or {}).get('list'); b = (p['texts'] or {}).get('list')
+            if a is None or b is None or a == b: continue
+            before = {x['id']: x for x in a}
+            for x in b:
+                if x == before.get(x['id']): continue
+                if (p['fp'], x['id']) in self.talks:
+                    if x['id'] == self.talk: self._open(p['fp'], x['id'])
+                    else: del self.talks[p['fp'], x['id']]
+                # the phone's own notification comes too if those are on: once is enough
+                if x['new'] and not x['me'] and not p['notes_on'] and (x['at'], x['last']) != (before.get(x['id'], {}).get('at'), before.get(x['id'], {}).get('last')): self.desktop('Text from ' + x['who'], x['last'])
     def _top(self, w): w.set_valign(Gtk.Align.START); return w
     def answer(self, p, x, i):
         if not (self.edit and self.edit[:2] == (self.page, x['id'])): return start(self.button('Answer', f'answer-{i}', lambda: self.set(edit=(self.page, x['id']))))
@@ -366,7 +486,7 @@ class Window(Gtk.ApplicationWindow):
         if not p: return self.no_device()
         n = p['name']; allow = lambda what: lambda on: self.c.do('allow', peer=p['fp'], what=what, on=on)
         who = self.segment('of', [(d['fp'], d['name'][:16]) for d in self.peers()[:4]], p['fp'], lambda k: self.set(pick=k)) if len(self.peers()) > 1 else None
-        a = css(self.switch(p['may_control'], 'control', allow('control'), f'{n} may control this PC', 'Pointer, keyboard, music and videos. You can take it back here at any time.'), 'card slim')
+        a = css(self.switch(p['may_control'], 'control', allow('control'), f'{n} may control this PC', 'Pointer, keyboard, music, videos and brightness. You can take it back here at any time.'), 'card slim')
         b = css(self.switch(p['may_power'], 'power', allow('power'), f'{n} may turn this PC off', 'Also sleep, restart and lock. The phone asks first, and there are five seconds to undo it.'), 'card slim')
         state = self.s['remote']['portal']; again = lambda: (self.c.ask('allow', peer=p['fp'], what='control', on=False), self.c.do('allow', peer=p['fp'], what='control', on=True))
         ask = self.button('Ask again', 'ask-again', again, c='go'); hint = None
@@ -378,7 +498,31 @@ class Window(Gtk.ApplicationWindow):
             if t: hint = col(text(t[0], 'cond h2'), text(t[1]), start(t[2]) if t[2] else None, c='card' if state == 'asking' else 'trouble')
         pair = lambda i, h, s: self._pad(box(Icon(i, 28), middle(col(text(h, 'b'), text(s, 'soft small'), gap=0, x=True)), gap=16), 12)
         can = list_(pair('remote', 'Pointer', 'Slide to move, tap to click, two fingers to scroll'), pair('pen', 'Keyboard', 'Type on the phone, it appears here'), pair('play', 'Music and videos', 'Play, pause, next, volume. Nothing runs on the phone for it'), pair('power', 'Power', 'Turn off, restart, sleep, lock'), c='card list')
-        return col(box(text('Remote', 'cond h1', x=True), who), a, b, hint, text(f'On {n}, open Remote', 'cond h2'), can, gap=16)
+        return col(box(text('Remote', 'cond h1', x=True), who), a, b, hint, self.light_card(), text(f'On {n}, open Remote', 'cond h2'), can, gap=16)
+
+    # ---- how bright the screen is ----
+
+    def light(self): return self.s and self.s['remote'].get('light')
+    def light_card(self):
+        l = self.light(); self.dimmer = None
+        if not l: return None
+        if l['state'] != 'ready':
+            return col(text('Brightness of this screen', 'cond h2'), text(DARK.get(l['why'], DARK['failed']), 'soft'), start(self.button('Look again', 'light-again', lambda: self.c.ask('light'))), c='card')
+        s = self.dimmer = Gtk.Scale(name='do-light', hexpand=True, draw_value=False, adjustment=Gtk.Adjustment(lower=5, upper=100, step_increment=5, page_increment=10)); s.set_value(l['pct'] or 5)
+        s.update_property([Gtk.AccessibleProperty.LABEL], ['Brightness of this screen']); self.percent = css(text('', 'num b'), 'pct'); self.percent.set_label(f'{l["pct"]} %')
+        s.connect('change-value', lambda _, __, v: self._light_set(round(max(5, min(100, v)))))
+        night = {'dim': ('Dim for the night', 'moon', 'dim'), 'back': ('Back as before', 'sun', 'back')}.get(l['night'])
+        go = night and css(self.button(night[0], 'night', lambda: self.c.ask('light', to=night[2]), icon=night[1]), 'tall')
+        return col(text('Brightness of this screen', 'cond h2'), box(Icon('sun', 24), s, self.percent, gap=14), go, c='card')
+    def _light_set(self, v):
+        self.light_hand = time.monotonic(); self.percent.set_label(f'{v} %'); self.c.ask('light', set=v); return False
+    def _light_now(self):
+        """The screen's own word, unless a hand was on the slider a moment ago."""
+        l = self.light(); s = getattr(self, 'dimmer', None)
+        if not (l and s and l['pct']): return False
+        if (left := getattr(self, 'light_hand', -9) + 1.5 - time.monotonic()) > 0: GLib.timeout_add(int(left * 1000) + 20, self._light_now)
+        else: s.set_value(l['pct']); self.percent.set_label(f'{l["pct"]} %')
+        return False
 
     def turn_on(self, p, c=''):
         big = c != 'btn'
@@ -425,7 +569,7 @@ class Window(Gtk.ApplicationWindow):
         pr = lambda k: lambda on: self.pref(k, on)
         b = col(t('Received files go to'), list_(*fr, self.switch(self.prefs['tell'], 'tell', pr('tell'), 'Tell me when a file arrives'), c='card list'))
         e = col(t('Look'), self.segment('theme', [('dark', 'Dark'), ('light', 'Light')], self.prefs['theme'], lambda k: self.pref('theme', k)))
-        c = col(t('Show on this PC'), list_(*[self.switch(d['notes_on'], 'notes-' + d['fp'][:8], lambda on, d=d: self.c.do('notes', peer=d['fp'], on=on), 'Notifications from ' + d['name']) for d in self.peers()], c='card list')) if self.peers() else None
+        c = col(t('Show on this PC'), list_(*[self.switch(d['texts_on'], 'texts-' + d['fp'][:8], lambda on, d=d: (self._forget_texts(d['fp']), self.c.do('texts', peer=d['fp'], on=on)), 'Text messages from ' + d['name']) for d in self.peers()], *[self.switch(d['notes_on'], 'notes-' + d['fp'][:8], lambda on, d=d: self.c.do('notes', peer=d['fp'], on=on), 'Notifications from ' + d['name']) for d in self.peers()], c='card list')) if self.peers() else None
         f = col(t('This PC'), list_(self.switch(self.prefs['stay'], 'stay', pr('stay'), 'Stay connected when this window is closed', 'Otherwise the line ends with the window'), c='card list'))
         d = col(t(f'Stay connected to {p["name"]}'), self.keep_cards(p)) if p else None
         g = text(f'{APP["name"]} {VERSION}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')

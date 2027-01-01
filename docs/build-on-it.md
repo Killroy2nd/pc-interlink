@@ -27,6 +27,29 @@ Example: the phone shows how warm the PC is.
 
 An older program on the other side ignores the new message. So never wait for an answer without a time limit.
 
+## From a launcher or a script
+
+**Open a page.** The menu entry starts `python3 .../pc/window/app.py`. Add `--open` and one of `home`, `files`, `messages`, `remote`, `connection`, `settings` (the list `PAGES` in `pc/window/app.py`). A second start hands the wish to the window that is already open. It only shows a page; an open question, such as pairing, stays in front.
+
+**Read the state.** While the window is open it keeps one small file up to date (`pc/window/suite.py`): `connect.json` in `~/.local/share/pc-suite/status`, or in the folder that `PCSUITE_STATUS` names. It is replaced as a whole, so it is never half written, and removed when the window closes.
+
+```
+{"app": "connect", "at": 1798803170, "line": "2 devices connected", "state": "ok", "progress": null, "open": "home"}
+```
+
+| Field | Meaning |
+|---|---|
+| `app` | always `connect` |
+| `at` | Unix time of writing. Written when something changes, at most every five seconds; while busy, at least every two minutes |
+| `line` | one sentence for people, in English. Never the name of a device, file or person |
+| `state` | `ok`, `busy` (starting, or files on the way), `look` (somebody should have a look) |
+| `progress` | 0 to 1 while files are on the way, else null |
+| `open` | the page to show for it, for `--open` |
+
+If the file is missing, the window is closed (or was killed: then the file is old, see `at`).
+
+**Everything else** goes through the local socket of `pcinterlinkd`, `io.github.killroy2nd.PCInterlink.sock` in `$XDG_RUNTIME_DIR`, for example `{"do": "status"}` and a line break.
+
 ## Writing another program that speaks it
 
 For Windows, macOS, another desktop, a tablet. [protocol.md](protocol.md) is meant to be enough; where it is not, the Kotlin in `phone/core` is the shorter of the two to read (and a bug report is welcome).

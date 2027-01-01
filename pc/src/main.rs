@@ -191,12 +191,21 @@ async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
             json!(true)
         }
         ("keep", Some(p)) => json!(hub.set_keep(p, text("mode"))),
+        ("texts", Some(p)) => {
+            hub.want_texts(p, v["on"] == true);
+            json!(true)
+        }
         ("notes", Some(p)) => {
             hub.want_notes(p, v["on"] == true);
             json!(true)
         }
         // what this device may do here: "control" or "power"
         ("allow", Some(p)) => json!(hub.allow(p, text("what"), v["on"] == true)),
+        // how bright the screen is; with "set" (5 to 100) or "to" ("dim", "back") it changes
+        ("light", _) => {
+            hub.light(None, &v["set"], &v["to"]);
+            json!(true)
+        }
         ("power_undo", _) => {
             hub.power_undo("undone");
             json!(true)

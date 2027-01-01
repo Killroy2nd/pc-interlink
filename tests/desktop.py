@@ -27,9 +27,12 @@ def login(_c, _s, _p, _i, name, a, inv):
     can = setting('can.json', {})
     if name.startswith('Can'): return inv.return_value(V('(s)', (can.get(name, 'yes'),)))
     if can.get('fail') and name != 'Lock': return inv.return_dbus_error(can['fail'], 'pretend')
+    if name == 'SetBrightness':
+        try: open(f'/sys/class/backlight/{a.unpack()[1]}/brightness', 'w').write(str(a.unpack()[2]))
+        except OSError: return inv.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'pretend')
     told(name, *a.unpack()); inv.return_value(None)
 serve('/org/freedesktop/login1', '<interface name="org.freedesktop.login1.Manager">' + ''.join(m(n, 'b') for n in ('PowerOff', 'Reboot', 'Suspend')) + ''.join(m(n, '', 's') for n in ('CanPowerOff', 'CanReboot', 'CanSuspend')) + '</interface>', login)
-serve('/org/freedesktop/login1/session/auto', '<interface name="org.freedesktop.login1.Session">' + m('Lock') + '</interface>', login); own('org.freedesktop.login1')
+serve('/org/freedesktop/login1/session/auto', '<interface name="org.freedesktop.login1.Session">' + m('Lock') + m('SetBrightness', 's s u') + '</interface>', login); own('org.freedesktop.login1')
 
 # ---- players
 class Player:
@@ -76,5 +79,18 @@ GLib.timeout_add(50, locked)
 # ---- the loudness: a pretend wpctl
 os.makedirs(D + '/bin', exist_ok=True)
 open(D + '/bin/wpctl', 'w').write(f'#!/bin/bash\ncd {D}; [ "$1" = set-volume ] && {{ echo "$3" > vol; echo "[\\"vol\\", \\"$3\\"]" >> told; }}; [ "$1" = get-volume ] && echo "Volume: $(cat vol 2>/dev/null || echo 0.60)"; exit 0\n'); os.chmod(D + '/bin/wpctl', 0o755)
+# ---- an outside monitor: a pretend ddcutil. DIR/light: "now max"; DIR/light.no: what it says instead; DIR/light.slow: seconds
+open(D + '/light', 'w').write('80 100')
+open(D + '/bin/ddcutil', 'w').write(f"""#!/bin/bash
+cd {D}; [ -e light.busy ] && echo '["two at once"]' >> told; touch light.busy; trap 'rm -f light.busy' EXIT
+[ -e light.slow ] && sleep "$(cat light.slow)"
+[ -e light.no ] && {{ cat light.no >&2; exit 1; }}
+read now max < light
+case "$*" in
+  "--brief getvcp 10") echo "VCP 10 C $now $max" ;;
+  "setvcp 10 "*) echo "$3 $max" > light; echo "[\\"ddc\\", \\"$*\\", $(date +%s.%N)]" >> told ;;
+  *) echo "[\\"other ddc\\", \\"$*\\"]" >> told ;;
+esac
+"""); os.chmod(D + '/bin/ddcutil', 0o755)
 open(D + '/told', 'a').close(); open(D + '/ready', 'w').close()
 GLib.MainLoop().run()

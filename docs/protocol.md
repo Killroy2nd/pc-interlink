@@ -78,7 +78,7 @@ The connection ends after pairing. The normal line is a new one. A known device 
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `hello` | `v`, `name`, `kind`, `pic`, `port`, `keep`, `want`, `may` | who I am and what I wish; sent again whenever something in it changes. `kind`: `pc`, `phone`, `deck`. `pic`: the picture chosen for it. `keep`: as the message `keep`, or null. `want`: `{notes}`, true if notifications are wanted. `may`: from a PC, `{control, power}`, what the other side is allowed; only for showing it |
+| `hello` | `v`, `name`, `kind`, `pic`, `port`, `keep`, `want`, `may` | who I am and what I wish; `v`: the highest version I speak, see [Versions](#versions-and-older-programs); sent again whenever something in it changes. `kind`: `pc`, `phone`, `deck`. `pic`: the picture chosen for it. `keep`: as the message `keep`, or null. `want`: `{notes, texts}`, true if notifications or text messages are wanted. `may`: from a PC, `{control, power}`, what the other side is allowed; only for showing it |
 | `welcome` | | this is the connection that counts |
 | `ping`, `pong` | `n` | the answer carries the same `n` |
 | `bye` | `why` | the last message. `off`: switched off by a person, do not call back; `not_paired`: do not call back, pair again; `replaced`; `bad` |
@@ -116,6 +116,18 @@ The connection ends after pairing. The normal line is a new one. A known device 
 | `note_answer` | `id`, `text` | PC | answer it |
 | `note_close` | `id` | PC | remove it on the phone |
 
+## Text messages
+
+Off until somebody turns them on twice: on the phone (only then does Android ask for the permission) and on the PC for this device (`want.texts`). The phone checks both at every message. The PC names a conversation, never a number, so it cannot write to strangers; the phone sends at most 20 texts in ten minutes and takes each `ref` once. The PC program keeps what it was sent in memory only, for its window, and writes nothing of it into a file.
+
+| Message | Fields | From | Meaning |
+|---|---|---|---|
+| `texts` | `state`, `list` | phone | the newest 50 conversations, after every change. `state`: `ready`, `off` (turned off on the phone), `denied` (Android's permission is missing), `trouble`; `list` only with `ready`, newest first: `{id, who, at, last, me, new, answer}`. `who`: the number, or the name from the contacts if the phone's user allowed that; `me`: the last one was written here; `answer`: false for senders nobody can answer and for groups |
+| `texts_open` | `id`, `before` | PC | show me this conversation; `before` (seconds) for older ones, or null |
+| `talk` | `id`, `list`, `more`, `before` | phone | up to 50 texts, oldest first: `{id, at, me, text, state}`, `state`: empty, `sending`, `failed`. `more`: there are older ones; `before`: as asked |
+| `text_send` | `ref`, `id`, `text` | PC | answer in this conversation, 1500 characters at most. `ref`: made up by the PC, for the answers |
+| `text_sent` | `ref`, `state`, `why` | phone | `state`: `sending`, `sent`, `failed`. `why`: `off`, `long`, `many`, `nobody` (cannot be answered), `signal`, `phone` |
+
 ## Remote
 
 The PC has two switches for each device, `control` and `power`, both off at first, and checks them at every message. A phone can only name one of the things below, never a command.
@@ -125,6 +137,8 @@ The PC has two switches for each device, `control` and `power`, both off at firs
 | `power` | `do` | phone | `lock` works at once; `sleep`, `restart`, `off` after five seconds counted by the PC. Dropped if the line breaks meanwhile. Needs `power` |
 | `power_undo` | | phone | only from the device that asked |
 | `power_is` | `do`, `state`, `why`, `left` | PC | `state`: `counting`, `done`, `undone`, `failed`. `why`: `off_here`, `forbidden`, `busy`, `cannot`, `failed`; with `undone`: `undone` or `line` |
+| `light` | `set`, `do` | phone | how bright the screen is: `set` 5 to 100 (a whole number; the PC never goes below 5), or `do`: `dim` (to 10, the PC remembers what it was) or `back`. Without either: only tell me. Falls under "may control this PC". A newer one replaces one that still waits; at most two changes a second |
+| `light_is` | `state`, `pct`, `night`, `why` | PC | the answer, and for ten minutes every change made here. `state`: `ready` or `missing`; `pct` read back from the screen, null if missing; `night`: what the button would do, `dim`, `back` or empty. `why`: `no_monitor` (none answers), `no_tool` (`ddcutil` is not installed), `no_access` (this user may not reach the monitor), `failed` |
 | `media_look` | `on` | phone | tell me what plays; ends by itself 45 s after the last one |
 | `media` | `do`, `id`, `vol` | phone | `do`: `toggle`, `play`, `pause`, `next`, `prev`; or `vol` 0 to 100. `id` from `media_is`; without it the player that plays |
 | `media_is` | `players`, `vol`, `vol_of` | PC | when something changed. `players`: list of `{id, app, state, title, artist, next, prev}`; `vol` may be null; `vol_of`: `pc` or `player` |
@@ -146,9 +160,11 @@ This is the first version and there has been no second one yet, so the rules bel
 
 - **Small additions need no new version.** A message whose `t` a program does not know, and a field it does not know, are ignored; the line stays. A missing field counts as empty, false or "not given". So an older program simply does not do what is new, and a newer one must not wait for an answer to something new.
 - To find out whether the other side can do something, add a field to `want` or `may` in `hello`. Older programs do not send it.
-- `v` in `hello` and `pair_start` is 1. It is sent for later; **neither side looks at it today**.
+- **`v` in `hello` is the highest version a program speaks**, today 1, and it speaks all lower ones too. Both sides use the smaller of the two numbers. An unknown higher number is no reason to refuse, warn or end the line: the newer program keeps to what the older one knows. A missing number, zero or anything that is not a whole number counts as 1. Until the other side's `hello` is there, version 1 applies. In the code: `agreed` in `pc/src/extras.rs` and `phone/core/src/main/kotlin/Extras.kt`.
+- `v` in `pair_start` has the same meaning and never stops a pairing; what counts is the `hello` that follows.
+- A higher `v` is for additions that both sides must know about at once. So far there has been no need for one.
 - **A change that older programs would misread** needs a new ALPN name, such as `pcinterlink/2`. A caller that offers only a name the other side does not have is refused in the handshake. To serve both for a while, offer both names and use the one that was agreed. (A caller that offers no name at all is let in and treated as version 1.)
-- A pairing code with another `v` than 1 is not accepted.
+- The `v` in a pairing code, and in the mDNS entry, is something else: the number of that format. A pairing code with another one than 1 is not accepted, because its secret could not be read safely; the mDNS entry's is not looked at.
 
 ## Values to check another program against
 

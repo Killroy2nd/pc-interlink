@@ -175,6 +175,7 @@ pub struct Hub {
     file_locks: Mutex<HashMap<(Fp, String), Arc<Mutex<()>>>>,
     tls: TlsAcceptor,
     pub remote: crate::remote::Remote,
+    pub bright: crate::bright::Bright,
 }
 
 pub async fn write_msg<W: AsyncWrite + Unpin>(w: &mut W, v: &Value) -> io::Result<()> {
@@ -242,8 +243,10 @@ impl Hub {
             strangers: Default::default(),
             file_locks: Default::default(),
             remote: Default::default(),
+            bright: Default::default(),
         });
         crate::remote::start(&hub);
+        crate::bright::start(&hub);
         hub.tidy();
         tokio::spawn(accept_loop(hub.clone(), listener));
         for p in hub.store.lock().unwrap().paired() {
@@ -281,14 +284,14 @@ impl Hub {
         self.peers.lock().unwrap().entry(p).or_default().clone()
     }
     pub fn hello(&self) -> Value {
-        self.look(|s| json!({"t": "hello", "v": 1, "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()}))
+        self.look(|s| json!({"t": "hello", "v": crate::extras::SPEAKS, "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()}))
     }
     /// The hello for a device we know: also says what we want from it.
     pub fn hello_for(&self, p: Fp) -> Value {
         let mut v = self.hello();
         v["keep"] = self.keep_words(p).unwrap_or(Value::Null);
         let o = self.look(|s| s.peer(&p.hex()).cloned()).unwrap_or_default();
-        v["want"] = json!({"notes": o.notes});
+        v["want"] = json!({"notes": o.notes, "texts": o.texts});
         v["may"] = json!({"control": o.may_control, "power": o.may_power});
         v
     }
@@ -366,7 +369,11 @@ impl Hub {
             *cur = None;
         }
         *rt.why.lock().unwrap() = Some(why.clone());
-        rt.extras.lock().unwrap().battery = None;
+        {
+            let mut x = rt.extras.lock().unwrap();
+            // text messages are only here while the phone is
+            (x.battery, x.texts) = (None, None);
+        }
         if self.wanted(p).is_some() {
             self.change(|s| s.log(&p.hex(), why.word()));
         }
@@ -669,7 +676,7 @@ impl Hub {
             let why = rt.why.lock().unwrap().as_ref().map(|w| w.word());
             let state = if rt.live.lock().unwrap().is_some() { "on" } else if !p.line || why.is_some_and(|w| w != "replaced" && w != "closed") { "off" } else { "trying" };
             let x = rt.extras.lock().unwrap();
-            json!({"keep": p.keep, "until": p.until, "notes_on": p.notes, "may_control": p.may_control, "may_power": p.may_power, "battery": x.battery.map(|b| json!({"pct": b.0, "charging": b.1})), "notes": x.notes,
+            json!({"v": x.version, "keep": p.keep, "until": p.until, "notes_on": p.notes, "texts_on": p.texts, "texts": x.texts, "may_control": p.may_control, "may_power": p.may_power, "battery": x.battery.map(|b| json!({"pct": b.0, "charging": b.1})), "notes": x.notes,
                 "fp": p.fp, "name": p.name, "kind": p.kind, "pic": p.pic, "line": p.line, "state": state, "why": why,
                 "folder": p.folder.clone().unwrap_or_else(|| self.cfg.downloads.join(names::clean(&p.name))), "addrs": p.addrs})
         }).collect();

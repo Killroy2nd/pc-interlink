@@ -4,7 +4,7 @@
   tests/hard.py            PC with PC
   tests/hard.py --phone    the phone's code (on a plain Java) with the PC
   tests/hard.py cuts ...   only the tests whose name holds one of these words"""
-import base64, hashlib, json, os, random, re, socket, ssl, struct, sys, time, traceback
+import base64, hashlib, json, os, random, re, shutil, socket, ssl, struct, sys, time, traceback
 import net
 from net import Device, Inside, pair, sh, wait
 
@@ -87,8 +87,8 @@ class Raw:
             if k == 1:
                 m = json.loads(body)
                 if not t or m['t'] in t: return m
-    def session(self, name='Evil'):
-        self.msg(t='hello', v=1, name=name, kind='phone', pic='', port=1)
+    def session(self, name='Evil', **v):
+        self.msg(t='hello', **(v or {'v': 1}), name=name, kind='phone', pic='', port=1)
         return self.get('hello')
 
 
@@ -539,6 +539,26 @@ def notes_battery_copied_text():
     a.ask('notes', peer=b.fp_, on=False); assert not a.peer(b)['notes']
 
 
+@test
+def text_messages():
+    """Only while wanted and connected, never on the disk, and bounded."""
+    a, b = duo(); e = a.watch(); say = lambda **m: b.ask('say', peer=a.fp_, msg=m); X = 'secret-ladder-words'
+    def next_(ev):
+        while True:
+            x = json.loads(e.readline())
+            if x.get('ev') == ev: return x
+    row = lambda i: {'id': str(i), 'who': 'Ines', 'at': 1000 + i, 'last': X, 'me': False, 'new': True, 'answer': True}
+    say(t='texts', state='ready', list=[row(1)]); say(t='talk', id='1', list=[{'id': '9', 'text': X}]); say(t='battery', pct=5); next_('battery'); assert a.peer(b)['texts'] is None, 'taken although switched off'
+    a.ask('texts', peer=b.fp_, on=True); say(t='texts', state='ready', list=[row(i) for i in range(500)]); next_('texts'); assert len(a.peer(b)['texts']['list']) == 60
+    say(t='talk', id='1', more=True, list=[{'id': '9', 'at': 5, 'text': X + 'y' * 9000, 'me': True, 'state': 'failed'}] + [{'id': '9', 'text': 'z'}] * 200); m = next_('talk'); assert len(m['list']) == 60 and len(m['list'][0]['text']) == 4000 and m['more'] and m['list'][0]['state'] == 'failed'
+    say(t='text_sent', ref='r', state='sent'); assert next_('text_sent')['ref'] == 'r'
+    for bad in ({'list': 7}, {'list': [7, None, {'at': -1, 'who': ['x']}]}, {'state': 'EVIL!'}, {}): say(t='texts', **bad); next_('texts')
+    say(t='talk', list='x'); next_('talk'); say(t='texts', state='ready', list=[row(1)]); next_('texts')
+    for f in filter(os.path.isfile, files(a.dir)): assert X.encode() not in open(f, 'rb').read(), f'a text message was written into {f}'
+    b.stop(); wait('gone with the phone', lambda: a.peer(b)['texts'] is None); b.start(); wait('line', lambda: a.on(b) and b.on(a)); assert a.peer(b)['texts_on']
+    say(t='texts', state='ready', list=[row(1)]); wait('there again', lambda: a.peer(b)['texts']); a.ask('texts', peer=b.fp_, on=False); assert a.peer(b)['texts'] is None
+
+
 # ------------------------------------------------------------------ the remote, against a pretend desktop
 
 def remote():
@@ -593,6 +613,43 @@ def media():
 
 
 @test
+def brightness():
+    a, b, say, hear = remote(); now = lambda: int(open(a.dir + '/desk/light').read().split()[0]); sets = lambda: [x[1] for x in a.told('ddc')]
+    say(t='light', set=30); assert hear('remote_is')['state'] == 'off'; assert not sets() and now() == 80, 'without the switch'
+    a.ask('allow', peer=b.fp_, what='control', on=True)
+    say(t='light'); assert {k: v for k, v in hear('light_is').items() if k != 't'} == {'state': 'ready', 'pct': 80, 'night': 'dim', 'why': ''}; assert not sets(), 'looking changed it'
+    say(t='light', set=55); hear('light_is', pct=55); assert sets() == ['setvcp 10 55']
+    # never dark, never more than all, and only numbers
+    say(t='light', set=0); hear('light_is', pct=5); say(t='light', set=4000); hear('light_is', pct=100); n = len(sets())
+    for bad in ({'set': -5}, {'set': '30'}, {'set': '1; reboot'}, {'set': 7.5}, {'set': True}, {'set': [30]}, {'do': 'x12'}, {'do': 3}): say(t='light', **bad)
+    time.sleep(1.2); assert len(sets()) == n and now() == 100, sets()[n:]
+    # a finger on the slider: one at a time, at most two a second, and the last one counts
+    t = time.time()
+    for v in range(100, 39, -1): say(t='light', set=v); time.sleep(.03)
+    hear('light_is', pct=40); took = time.time() - t; x = [w[2] for w in a.told('ddc')[n:]]
+    assert now() == 40 and 2 <= len(x) <= took * 2 + 2 and all(q - p > .4 for p, q in zip(x, x[1:])), x
+    assert not a.told('two at once') and not a.told('other ddc')
+    # dim and back, from either side; the old value survives a restart
+    a.ask('light', set=70); hear('light_is', pct=70); say(t='light', do='dim'); assert hear('light_is', pct=10)['night'] == 'back'
+    say(t='light', do='dim'); time.sleep(.8); a.stop(); a.start(); wait('line', lambda: a.on(b) and b.on(a)); a.ask('light', to='back'); wait('back', lambda: now() == 70)
+    wait('told', lambda: a.status()['remote']['light'] == {'state': 'ready', 'pct': 70, 'night': 'dim', 'why': ''})
+    say(t='light', do='dim'); hear('light_is', pct=10); say(t='light', set=60); hear('light_is', pct=60); say(t='light', do='back'); time.sleep(1); assert now() == 60, 'went back after a change by hand'
+    # the switch goes off: no more changes, and nothing more is told
+    a.ask('allow', peer=b.fp_, what='control', on=False); say(t='light', set=20); hear('remote_is', state='off'); assert now() == 60; a.ask('allow', peer=b.fp_, what='control', on=True)
+    # why not, in every case; dim is not forgotten by a failure
+    say(t='light', do='dim'); hear('light_is', pct=10)
+    for text, why in (('Display not found', 'no_monitor'), ('Error opening /dev/i2c-4: Permission denied', 'no_access')):
+        open(a.dir + '/desk/light.no', 'w').write(text); say(t='light', do='back'); m = hear('light_is', state='missing'); assert m['why'] == why and m['pct'] is None, m
+    os.remove(a.dir + '/desk/light.no'); say(t='light', do='back'); hear('light_is', pct=60)
+    os.chmod(a.dir + '/desk/bin/ddcutil', 0o644); say(t='light'); w = hear('light_is', state='missing')['why']; assert w in ('no_tool', 'no_monitor'), w
+    # a built-in screen goes first, through logind, and ddcutil is left alone
+    if os.path.isdir('/sys/class/backlight'):
+        d = '/sys/class/backlight/lamp0'; os.mkdir(d); open(d + '/max_brightness', 'w').write('4000\n'); open(d + '/brightness', 'w').write('2000\n'); n = len(sets())
+        say(t='light'); hear('light_is', pct=50); say(t='light', set=0); hear('light_is', pct=5); assert a.told('SetBrightness') == [['SetBrightness', 'backlight', 'lamp0', 200]] and len(sets()) == n
+        shutil.rmtree(d)
+
+
+@test
 def pointer_and_keys():
     a, b, say, hear = remote(); N = lambda k: [x[2:] for x in a.told(k)]
     say(t='move', x=5, y=5); assert hear('remote_is')['state'] == 'off'; assert not a.told()
@@ -617,6 +674,20 @@ def pointer_and_keys():
 
 
 # ------------------------------------------------------------------ a known device that lies
+
+@test
+def versions():
+    """A program from the future calls, or one without a number: the line stays, and both speak version 1."""
+    for host, java in ((Device('Today', '10.9.0.1', java=False), False), *([(Device('Phone', '10.9.0.4', java=True), True)] if PHONE else [])):
+        e = Device('Tomorrow', f'10.9.0.{20 + java}'); assert pair(host, e)[0]['step'] == 'done'; wait('line', lambda: host.on(e)); e.kill(); wait('gone', lambda: not host.on(e))
+        for v in ({'v': 2}, {'v': 999_999, 'later': {'x': [1]}}, {'v': 2**70}, {'v': 0}, {'v': -3}, {'v': '2'}, {'v': None}, {'later': 1}):
+            r = Raw(host, e); h = r.session('Tomorrow', **v); assert h and h['v'] == 1, v
+            if host.fp_ > hashlib.sha256(open(e.dir + '/data/cert.der', 'rb').read()).hexdigest(): r.msg(t='welcome')
+            else: assert r.get('welcome'), v
+            r.msg(t='from_the_future', x=1); r.msg(t='ping', n=5); assert r.get('pong')['n'] == 5, v
+            if not java: assert host.peer(e)['v'] == 1, v
+            r.msg(t='hello', v=3, name='Tomorrow', kind='phone', pic='', port=1); r.msg(t='ping', n=6); assert r.get('pong')['n'] == 6; r.s.close()
+
 
 @test
 def evil_partner():

@@ -29,7 +29,7 @@ class Notes : NotificationListenerService() {
     private fun fits(n: StatusBarNotification): Boolean {
         if (n.packageName == packageName || n.isOngoing || n.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 || n.notification.visibility == Notification.VISIBILITY_SECRET) return false
         val seen = Link.prefs.getStringSet("seen", emptySet())!!
-        if (n.packageName !in seen) Link.onMain { Link.pref("seen", seen + n.packageName) }
+        if (n.packageName !in seen) Link.onMain { Link.keep("seen", seen + n.packageName) }
         return n.packageName !in Link.prefs.getStringSet("quiet", emptySet())!!
     }
     private fun on(p: String) = Link.prefs.getBoolean("notes", false) && Link.hub?.wantsNotes(p) == true

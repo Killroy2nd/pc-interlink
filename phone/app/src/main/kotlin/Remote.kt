@@ -45,6 +45,7 @@ object Far {
     var count by mutableStateOf<Count?>(null)
     /** "asking", "denied", "late", "missing", or "" when all is well */ val state = mutableStateMapOf<String, String>()
     val media = mutableStateMapOf<String, JsonObject>()
+    val light = mutableStateMapOf<String, JsonObject>()
     private val lock = Object(); private var mx = 0f; private var my = 0f; private var sx = 0f; private var sy = 0f; private var waiting = false
 
     fun say(p: String, t: String, vararg v: Pair<String, Any?>) = line.execute { flush(p); Link.hub?.say(p, msg(t, *v)) }
@@ -61,6 +62,7 @@ object Far {
 
     fun heard(p: String, n: String, v: JsonObject) { when (v.text("t")) {
         "media_is" -> media[p] = v
+        "light_is" -> light[p] = v
         "remote_is" -> state[p] = v.text("state").takeIf { it != "ready" && it != "off" } ?: ""
         "power_is" -> { val what = v.text("do"); when (v.text("state")) {
             "counting" -> count = Count(p, what, SystemClock.elapsedRealtime() + (v.count("left") ?: 5) * 1000)
@@ -83,7 +85,7 @@ private val round = RoundedCornerShape(12.dp)
         Column(Modifier.fillMaxSize().imePadding().padding(16.dp, 4.dp, 16.dp, 14.dp), Arrangement.spacedBy(14.dp)) {
             if (s.peers.size > 1) Segment(s.peers.take(4).map { it.fp to it.name }, p.fp, pick)
             if (!on) { Card { H("The remote needs a connection", size = 24.sp); Soft("$n cannot hear you right now.") }; reconnect(); return@Column }
-            Segment(listOf("pad" to "Touchpad", "keys" to "Keys", "media" to "Media", "power" to "Power"), tab) { Link.pref("remote", it) }
+            Segment(listOf("pad" to "Touchpad", "keys" to "Keys", "media" to "Media", "power" to "Power"), tab) { Link.keep("remote", it) }
             if (tab == "power") {
                 if (!mayPower) Off("Not allowed yet", "On $n, open ${Link.app.getString(R.string.app_name)}, then Remote, and turn on “${s.name} may turn this PC off”.")
                 else if (count != null) Counting(n, count) { Far.say(p.fp, "power_undo") }
@@ -149,17 +151,33 @@ private val round = RoundedCornerShape(12.dp)
         }
         val vol = v?.count("vol")?.toInt()
         if (vol != null) Card { Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon("vol"); Slider("Volume of ${p.name}", vol, Modifier.weight(1f)) { Far.say(p.fp, "media", "vol" to it, "id" to id) } } }
+        Light(p)
+    }
+}
+/** How bright the screen of the PC is. */
+@Composable private fun Light(p: Peer) {
+    LaunchedEffect(p.fp) { Far.say(p.fp, "light"); while (true) { delay(300_000); Far.say(p.fp, "light") } }
+    val l = Far.light[p.fp] ?: return; val pct = l.count("pct")?.toInt()
+    Card {
+        if (pct == null) { T("Brightness", bold = true); Soft(when (l.text("why")) {
+            "no_tool" -> "For an outside monitor ${p.name} needs the small program ddcutil, which is not installed there."
+            "no_access" -> "ddcutil is on ${p.name}, but it may not reach the monitor."
+            "failed" -> "The screen of ${p.name} did not take it. Maybe it is asleep."
+            else -> "No screen on ${p.name} lets its brightness be set from a program."
+        }); return@Card }
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon("sun"); Slider("Brightness of ${p.name}", pct, Modifier.weight(1f), 5, 2500) { Far.say(p.fp, "light", "set" to it) } }
+        when (l.text("night")) { "dim" -> Btn("Dim for the night", Modifier.fillMaxWidth(), "moon", high = 64.dp) { Far.say(p.fp, "light", "do" to "dim") }; "back" -> Btn("Back as before", Modifier.fillMaxWidth(), "sun", high = 64.dp) { Far.say(p.fp, "light", "do" to "back") } }
     }
 }
 @Composable private fun Round(icon: String, label: String, size: Int, inner: Int, on: Boolean, big: Boolean = false, press: () -> Unit) =
     Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * .3f).dp)).background(if (big && on) C.rope else C.surface).clickable(on, role = Role.Button, onClick = press).semantics { contentDescription = label }, Alignment.Center) { Icon(icon, inner.dp, if (!on) C.slack else if (big) C.onRope else C.ink) }
-@Composable private fun Slider(label: String, value: Int, m: Modifier, set: (Int) -> Unit) {
+@Composable private fun Slider(label: String, value: Int, m: Modifier, least: Int = 0, hold: Long = 1500, set: (Int) -> Unit) {
     val c = C; var mine by remember { mutableStateOf<Int?>(null) }; var held by remember { mutableStateOf(false) }; val v = mine ?: value; val put by rememberUpdatedState(set)
     // the finger wins; a moment after it the PC's own word counts again
-    LaunchedEffect(held, mine) { if (!held && mine != null) { delay(1500); mine = null } }
-    Canvas(m.height(48.dp).semantics { contentDescription = label; progressBarRangeInfo = ProgressBarRangeInfo(v.toFloat(), 0f..100f); setProgress { x -> mine = x.toInt(); put(x.toInt()); true } }.pointerInput(Unit) {
+    LaunchedEffect(held, mine) { if (!held && mine != null) { delay(hold); mine = null } }
+    Canvas(m.height(48.dp).semantics { contentDescription = label; progressBarRangeInfo = ProgressBarRangeInfo(v.toFloat(), 0f..100f); setProgress { x -> val n = x.toInt().coerceIn(least, 100); mine = n; put(n); true } }.pointerInput(Unit) {
         awaitEachGesture {
-            fun at(x: Float) { val n = ((x - 12.dp.toPx()) / (size.width - 24.dp.toPx()) * 100).toInt().coerceIn(0, 100); if (n != mine) { mine = n; put(n) } }
+            fun at(x: Float) { val n = ((x - 12.dp.toPx()) / (size.width - 24.dp.toPx()) * 100).toInt().coerceIn(least, 100); if (n != mine) { mine = n; put(n) } }
             val d = awaitFirstDown(); d.consume(); held = true; at(d.position.x)
             while (true) { val e = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break; if (!e.pressed) break; e.consume(); at(e.position.x) }
             held = false

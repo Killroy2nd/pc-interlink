@@ -41,9 +41,10 @@ def check(what, ok):
     if ok: global good; good += 1
     else: print('FAIL', what, '::', words()[:500], flush=True)
     if not ok: bad.append(what); shot('fail-' + str(len(bad)))
-def shot(name):
+def shot(name, tries=5):
     run(.5); w = app.win; p = Gtk.WidgetPaintable.new(w); s = Gtk.Snapshot(); W, H = w.get_width(), w.get_height()
     p.snapshot(s, W, H); n = s.to_node()
+    if n is None and tries: return shot(name, tries - 1)  # just being drawn anew
     if not w.get_native().get_renderer(): return  # closed already
     w.get_native().get_renderer().render_texture(n, Graphene.Rect().init(0, 0, W, H)).save_to_png(f'{OUT}/{name}.png')
 def tree():
@@ -136,7 +137,35 @@ try:
     phone.ask('rename', peer=pc.fp_, name='Desk'); until('renamed from the phone', lambda: has('Desk')); phone.ask('rename', name='Pocket'); until('phone renames itself', lambda: has('Notifications from Pocket'))
     click('rename-me'); write('name', '   '); click('save'); check('an empty name changes nothing', pc.status()['me']['name'] == 'Desk')
     # ---- notifications
-    click('go-messages'); check('off at first', has('Notifications are off')); shot('18-messages-off'); click('notes-on'); until('on', lambda: has('Nothing new.')); note = lambda **m: phone.ask('say', peer=pc.fp_, msg={'t': 'note', **m})
+    # ---- text messages
+    click('go-messages'); check('texts off at first', has('Text messages are off')); shot('31-texts-off'); problems('texts off'); click('texts-on'); until('asks the phone', lambda: has('Waiting for the texts')); N = int(time.time())
+    def heard(t):
+        run(.6)
+        while True:
+            x = json.loads(e.readline())
+            if x.get('ev') == 'msg' and x['msg']['t'] == t: return x['msg']
+    tx = lambda **m: phone.ask('say', peer=pc.fp_, msg=m); th = lambda id, who, last, at, **k: {'id': id, 'who': who, 'last': last, 'at': at, 'me': False, 'new': False, 'answer': True, **k}
+    tx(t='texts', state='off'); until('says what to do', lambda: has('Now turn them on in Pocket too'))
+    L = [th('7', 'Ines', 'Great! Can you bring it on Saturday?', N - 4000, new=True), th('8', 'Garage Holm', 'Your bike is ready. We are open until 18:00.', N - 9000), th('9', 'PARCELS', 'Your code is 4711', N - 90000, answer=False)]; tx(t='texts', state='ready', list=L)
+    until('list', lambda: has('Garage Holm')); check('asks for the first', heard('texts_open')['id'] == '7'); M = [{'id': str(i), 'at': N - 9000 + i, 'text': f'older {i}', 'me': i % 3 == 0} for i in range(20)] + [{'id': '100', 'at': N - 5000, 'text': 'Did you find the long ladder?', 'me': False}, {'id': '101', 'at': N - 4500, 'text': 'Yes, it was behind the <b>shed</b> & dry.', 'me': True}, {'id': '102', 'at': N - 4000, 'text': L[0]['last'], 'me': False}]
+    tx(t='talk', id='7', list=M, more=True); until('bubbles', lambda: has('behind the <b>shed</b> & dry.')); app.win._layer('toast', None); shot('32-texts'); problems('texts')
+    def in_sight(t):
+        def walk(w):
+            if isinstance(w, Gtk.Label) and w.get_label() == t and w.has_css_class('bub'): ok, r = w.compute_bounds(app.win); return 100 < r.get_y() < app.win.find('do-reply').compute_bounds(app.win)[1].get_y()
+            k = w.get_first_child()
+            while k:
+                if (x := walk(k)) is not None: return x
+                k = k.get_next_sibling()
+        return walk(app.win)
+    check('the newest is in sight, not the oldest', in_sight(L[0]['last']) and not in_sight('older 0'))
+    click('older'); q = heard('texts_open'); check('older ones', q['before'] == M[0]['at']); tx(t='talk', id='7', before=q['before'], list=[{'id': '1', 'at': N - 99999, 'text': 'the very first', 'me': False}], more=False); until('joined', lambda: has('the very first', 'long ladder') and not app.win.find('do-older'))
+    write('reply', 'On Sat'); tx(t='texts', state='ready', list=[dict(L[0], last='Or Sunday?', at=N), *L[1:]]); check('reads again', heard('texts_open')['id'] == '7'); tx(t='talk', id='7', list=M + [{'id': '103', 'at': N, 'text': 'Or Sunday?', 'me': False}], more=True); until('the new one', lambda: has('Or Sunday?')); check('half an answer stays', app.win.find('do-reply').get_text() == 'On Sat')
+    write('reply', 'Saturday is fine'); click('reply-send'); g = heard('text_send'); check('goes to the phone', (g['id'], g['text']) == ('7', 'Saturday is fine') and has('On its way') and app.win.find('do-reply').get_text() == '')
+    tx(t='text_sent', ref=g['ref'], state='failed', why='signal'); until('honest', lambda: has('Not sent. The phone has no signal')); check('what was just written is in sight', in_sight('Saturday is fine')); shot('33-text-failed'); problems('text failed'); click('again-0'); g2 = heard('text_send'); check('a new order', g2['ref'] != g['ref']); tx(t='text_sent', ref=g2['ref'], state='sent'); heard('texts_open'); tx(t='talk', id='7', list=M + [{'id': '104', 'at': N + 1, 'text': 'Saturday is fine', 'me': True}], more=True); until('sent', lambda: not has('On its way') and words().count('Saturday is fine') == 1)
+    click('talk-2'); check('cannot be answered', has('cannot be answered from here') and not app.win.find('do-reply'))
+    phone.stop(); until('gone with the phone', lambda: has('Not connected') and not has('Ines') and not app.win.talks); phone.start(); e = phone.watch(); until('line', lambda: pc.on(phone))
+    left = subprocess.run(['grep', '-rlE', 'long ladder|Garage Holm|Saturday is fine', S, pc.dir], capture_output=True, text=True).stdout; check('no text in any file of the PC ' + left, not left)
+    click('texts'); until('off', lambda: has('Text messages are off')); click('inbox-notes'); check('off at first', has('Notifications are off')); shot('18-messages-off'); click('notes-on'); until('on', lambda: has('Nothing new.')); note = lambda **m: phone.ask('say', peer=pc.fp_, msg={'t': 'note', **m})
     note(id='a', app='Calendar', title='Dentist', text='Tomorrow at 9:30'); note(id='b', app='Parcel Post', title='Arriving today', text='Between 15:00 and 17:00.'); note(id='c', app='Chatterbox', title='Mira <i>', text='The tickets are here, look!', answer=True)
     until('shown', lambda: has('Mira <i>', 'Dentist', 'Chatterbox')); shot('19-messages'); problems('messages')
     w = phone.watch(); click('answer-0'); write('answer-text', 'On my way'); note(id='d', app='Weather', title='Rain', text='soon'); run(.4); check('answer is not lost when news come', app.win.find('do-answer-text').get_text() == 'On my way'); click('answer-send')
@@ -173,6 +202,10 @@ try:
     # ---- the remote, against a pretend desktop
     wait('line', lambda: pc.on(phone)); app.show_page('remote'); app.win.set(pick=phone.fp_); say = lambda **m: phone.ask('say', peer=pc.fp_, msg=m); app.win._layer('toast', None)
     check('both switches off at first', not pc.peer(phone)['may_control'] and not pc.peer(phone)['may_power']); shot('26-remote'); problems('remote')
+    until('brightness', lambda: has('Dim for the night') and app.win.dimmer.get_value() == 80); check('looking changes nothing', not pc.told('ddc'))
+    app.win.dimmer.emit('change-value', A.Gtk.ScrollType.JUMP, 45.0); app.win.dimmer.emit('change-value', A.Gtk.ScrollType.JUMP, 2.0); until('the last one counts, not below 5', lambda: pc.told('ddc') and pc.told('ddc')[-1][1] == 'setvcp 10 5'); until('read back', lambda: app.win.dimmer.get_value() == 5, 6)
+    pc.ask('light', set=60); until('follows', lambda: app.win.dimmer.get_value() == 60 and has('60 %') and has('Dim for the night')); click('night'); until('dimmed', lambda: has('Back as before') and has('10 %')); shot('26-remote-dimmed'); click('night'); until('as before', lambda: has('Dim for the night') and has('60 %'))
+    open(pc.dir + '/desk/light.no', 'w').write('Display not found'); pc.ask('light'); until('says why not', lambda: has('No screen here lets')); shot('26-remote-no-monitor'); os.remove(pc.dir + '/desk/light.no'); click('light-again'); until('there again', lambda: has('Dim for the night'))
     pc.set('portal', 1); click('control'); until('told no', lambda: has('Your system was told no')); shot('27-remote-no'); pc.set('portal', 'wait'); click('ask-again'); until('asking', lambda: has('Your system is asking right now')); shot('28-remote-asking')
     click('power'); until('allowed', lambda: pc.peer(phone)['may_power'])
     say(t='power', do='off'); until('counts down here too', lambda: has('Pocket turns this PC off in')); shot('29-countdown'); problems('countdown'); click('undo'); until('undone', lambda: has('This PC stays on') and not has('turns this PC off in')); run(5.5); check('nothing was turned off', not pc.told('PowerOff'))
