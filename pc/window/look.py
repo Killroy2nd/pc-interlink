@@ -4,7 +4,7 @@ import json, math, os
 import gi
 for _n, _v in dict(Gtk='4.0', Gdk='4.0', Gsk='4.0', Graphene='1.0').items(): gi.require_version(_n, _v)
 gi.require_version('Adw', '1'); gi.require_version('PangoCairo', '1.0')
-from gi.repository import Gdk, Graphene, Gsk, Gtk, PangoCairo
+from gi.repository import Adw, Gdk, Graphene, Gsk, Gtk, PangoCairo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 def _find(name):
@@ -28,6 +28,8 @@ def rgba(k):
 
 def theme(name):
     now.clear(); now.update(THEMES[name])
+    # the toolkit must know it too: otherwise cards and dialogs take their text colour from the desktop (black on dark, white on white)
+    if Gdk.Display.get_default(): Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK if name == 'dark' else Adw.ColorScheme.FORCE_LIGHT)
     names = {'dark': None, 'edge': None, 'badbg': 'bad-bg'}
     v = ' '.join(f'--{names.get(k, k)}: {c};' for k, c in now.items() if names.get(k, k))
     _css.load_from_string(f':root {{ {v} --on-rope: #1d1400; }}\n' + open(HERE + '/style.css').read())
