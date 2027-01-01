@@ -121,6 +121,7 @@ object Link {
     fun aside(f: () -> Unit) = wide.execute(f)
     fun onMain(f: () -> Unit) = main.post(f)
     fun onMainLater(ms: Long, f: () -> Unit) { main.postDelayed(f, ms) }
+    fun newerCode() = say("This code needs a newer PC Interlink.")
     fun say(text: String, button: String? = null, press: () -> Unit = {}) = main.post { word = Word(text, button, press) }
 
     fun seen(on: Boolean) { screenOn = on; hub?.attentive = on; LineService.search() }

@@ -23,7 +23,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) { super.onCreate(b); enableEdgeToEdge(); if (b == null) taken(intent); setContent { Root(here) } }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); taken(i) }
     /** A code read by the phone's camera app. It only starts the comparing of words; without a "yes" on both sides nothing is linked. */
-    private fun taken(i: Intent) { if (i.action == Intent.ACTION_VIEW && Link.pairing == null) Code.parse(i.dataString.orEmpty())?.let { c -> whenReady { join(c) } } }
+    private fun taken(i: Intent) {
+        if (i.action != Intent.ACTION_VIEW || Link.pairing != null) return
+        val s = i.dataString.orEmpty(); val c = Code.parse(s)
+        if (c != null) whenReady { join(c) } else if (Code.newer(s)) whenReady { Link.newerCode() }
+    }
     private fun whenReady(f: () -> Unit) { if (Link.hub != null) f() else if (!Link.broken) window.decorView.postDelayed({ whenReady(f) }, 100) }
     override fun onStart() { super.onStart(); Link.seen(true); if (Link.state().peers.any { it.line }) LineService.wanted(this); Link.touch() }
     /** The volume keys belong to the PC while its remote is on the screen. */

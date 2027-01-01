@@ -27,6 +27,7 @@ To have more choice among the programs that link a phone and a PC, with files, c
 - **Notifications** of the phone on the PC, app by app, with an answer where the app offers one.
 - **Text messages (SMS)** read and answered on the PC. No picture messages, no new conversations and no groups.
 - **Remote:** touchpad, keyboard, play, pause and next, the PC's volume (also with the phone's volume keys) with mute, the brightness of the PC's screen (with one button to dim it for the night and back), and lock, sleep, restart or turn off the PC with five seconds to undo.
+- **On and off** for everything at once: off means no line, no search and nothing open to the network, also after a restart. On GNOME, if you want it, as a button beside Wi-Fi and Bluetooth; on KDE Plasma and others as a sign in the tray.
 - **Updates** for both apps, when you press the button for it.
 - Battery level, ring the other device, send copied text, your own names for your devices.
 
@@ -68,9 +69,11 @@ This gives `out/PC-Interlink-debug.apk`, signed with the debug key of your own P
 
 If something is missing it says what, with the command for your system (Fedora, Bazzite and Silverblue, Debian and Ubuntu), and changes nothing. Needed are Rust 1.89 or newer and a C compiler to build it; Python 3, PyGObject, GTK 4.16 or newer and libadwaita to run it. So the system must be about as new as Fedora 41, Debian 13 or Ubuntu 24.10; it has been built and run on Fedora 45 so far.
 
-Keep the folder where it is, the menu entry points into it. Nothing is installed system-wide and nothing starts by itself. To run it without the menu entry: `cargo build --manifest-path pc/Cargo.toml`, then `python3 pc/window/app.py`.
+Keep the folder where it is, the menu entry points into it. Nothing is installed system-wide, and nothing starts by itself unless you switch on "Start with the computer" in the settings. To run it without the menu entry: `cargo build --manifest-path pc/Cargo.toml`, then `python3 pc/window/app.py`.
 
 Useful, if present: `wpctl` (WirePlumber) for the volume, and [`ddcutil`](https://www.ddcutil.com) (GPL-2.0-or-later, a separate program that is only called) for the brightness of an outside monitor. It must work without a password for your user; laptops and the Steam Deck do not need it. With several monitors it sets the first one that ddcutil finds. Pointer and keys need a desktop with the "Remote Desktop" portal, such as GNOME or KDE Plasma.
+
+**The button in GNOME's top right menu** is a small extension for GNOME 50 and 51. `install.sh` asks whether you want it, and it is a switch in the settings, too. It is installed for your user only, `./install.sh --remove` takes it away, and GNOME shows it only after you have logged out and in once.
 
 ### 3. Join them
 
@@ -96,6 +99,7 @@ It needs no password. The first time it also fetches the GNOME runtime 51 from F
 | Window (Wayland; X11 only where there is no Wayland), graphics chip | showing and drawing the window |
 | The folder Downloads | received files; it sees no other folder |
 | Media players | pause and play from a phone, only after you allowed it |
+| The tray | a sign with on, off and "Send a file" on the Deck's desktop |
 | The system's power service (logind) | lock, sleep, turn off, brightness of a built-in screen, only after you allowed it |
 
 Not allowed, and so not working: the volume of the whole device, the brightness of an outside monitor, updating itself.
@@ -156,6 +160,7 @@ The PC checks the switches for remote and power itself. A phone can only name on
 - On a real phone these have been tried: linking, dragging a file from the PC, receiving files on both sides, the PC's volume, and installing a newer app over the older one. Not yet tried there: everything else, the update button among it, and how well the line survives its sleep.
 - On the PC only tested with a pretend desktop: the real question for remote control, real players, real turning off.
 - Text messages have only been tried with a pretend phone so far. Each answer costs what a text costs; the phone sends at most 20 in ten minutes this way. Your PC also sees codes that arrive by SMS: leave it off if you do not want that.
+- The button for GNOME has run in GNOME 51 without a screen, the sign in the tray only against a pretend tray, not in a real KDE Plasma.
 - No clipboard that follows by itself, no connection from outside your home.
 - Android hides some notifications, such as one-time codes, from apps like this one.
 - Some phone makers stop background apps whatever the settings say.
@@ -205,15 +210,18 @@ dev/hard.sh                                  # PC with PC: cut lines, sleep, ful
 dev/hard.sh --phone                          # the phone's code with the PC program
 dev/window.sh                                # the PC window, used like a person would
 dev/run.sh python3 tests/deck.py             # the same on a screen like a Steam Deck's, linking two PCs
+dev/run.sh python3 tests/colors.py           # can every text be read, in both looks?
+dev/run.sh python3 tests/tray.py             # the sign in the tray, against a pretend one
+dev/run.sh python3 tests/panel.py            # the button in GNOME's menu, in a GNOME without a screen (needs gnome-shell)
 dev/flatpak.sh && dev/run.sh python3 tests/flatpak.py   # the Flatpak, installed for a made-up person (needs the GNOME runtime 51)
 dev/all.sh                                   # all of it, then the APKs and the menu entry
 ```
 
-The last three need unprivileged user namespaces, `ip`, `nsenter`, `dbus-daemon`, and for the window `weston` and `curl`. They live in a private network of their own and cannot reach the real desktop: a "turn off" in a test only reaches a stand-in. Pictures from the tests go to `phone/pictures` and `pc/window/pictures`. `dev/run.sh` keeps heavy work at low priority and, where systemd allows, under 3 GB of memory.
+Those from `dev/hard.sh` on need unprivileged user namespaces, `ip`, `nsenter`, `dbus-daemon`, and for the window `weston` and `curl`. They live in a private network of their own and cannot reach the real desktop: a "turn off" in a test only reaches a stand-in. Pictures from the tests go to `phone/pictures` and `pc/window/pictures`. `dev/run.sh` keeps heavy work at low priority and, where systemd allows, under 3 GB of memory.
 
 | Folder | What |
 |---|---|
-| `pc/` | the PC's background program (Rust), `pc/window/` its window (Python, GTK 4) |
+| `pc/` | the PC's background program (Rust), `pc/window/` its window (Python, GTK 4), `pc/window/panel/` the button for GNOME |
 | `phone/app/`, `phone/core/` | the Android app, and its side of the line in plain Kotlin |
 | `phone/tool/` | runs `phone/core` on a PC, for the tests only |
 | `docs/` | the protocol, and how to build on this |

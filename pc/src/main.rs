@@ -3,12 +3,12 @@
 //! this user can open: one JSON object per line, both ways.
 use pcinterlink::hub::{Config, Hub, Timing};
 use pcinterlink::identity::Fp;
-use pcinterlink::{app, code::Code, near};
+use pcinterlink::{OURS, app, code::Code, near};
 use serde_json::{Value, json};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -21,7 +21,6 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-static OURS: AtomicBool = AtomicBool::new(false);
 static QUIT: Notify = Notify::const_new();
 
 fn main() -> io::Result<()> {
@@ -84,6 +83,7 @@ async fn run(cfg: Config, socket: PathBuf) -> io::Result<()> {
     }
     let _ = std::fs::remove_file(&socket);
     let hub = Hub::start(cfg).await?;
+    pcinterlink::tray::start(&hub);
     let old = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o177));
     let l = UnixListener::bind(&socket);
     rustix::process::umask(old);
@@ -115,6 +115,8 @@ async fn window(hub: Arc<Hub>, c: UnixStream) {
     }
     let mut looking = None;
     let mut events: Option<tokio::sync::broadcast::Receiver<Value>> = None;
+    // a button in the panel: hears only what it shows, and does not count as somebody who looks
+    let mut brief: Option<Value> = None;
     let mut line = Vec::new();
     loop {
         let out = tokio::select! {
@@ -122,16 +124,31 @@ async fn window(hub: Arc<Hub>, c: UnixStream) {
                 if !matches!(n, Ok(n) if n > 0) || line.last() != Some(&b'\n') { return }
                 let v: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
                 line.clear();
-                if v["do"] == "watch" {
+                if v["do"] == "watch" && v["brief"] == true {
+                    events = Some(hub.watch());
+                    brief = Some(hub.brief());
+                } else if v["do"] == "watch" {
                     events = Some(hub.watch());
                     looking.get_or_insert_with(|| {
                         hub.watchers.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         Looking(hub.clone())
                     });
                 }
-                json!({"re": v["do"], "n": v["n"], "is": order(&hub, &v).await})
+                json!({"re": v["do"], "n": v["n"], "is": if let (Some(b), "watch") = (&brief, v["do"].as_str().unwrap_or("")) { b.clone() } else { order(&hub, &v).await }})
             }
             e = async { match events.as_mut() { Some(e) => e.recv().await, None => std::future::pending().await } } => match e {
+                Ok(v) if brief.is_some() => {
+                    if v["ev"] == "file" {
+                        continue;
+                    }
+                    let mut new = hub.brief();
+                    if brief.as_ref() == Some(&new) {
+                        continue;
+                    }
+                    brief = Some(new.clone());
+                    new["ev"] = json!("brief");
+                    new
+                }
                 Ok(v) => v,
                 // too slow: the window must read everything again
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => json!({"ev": "reload"}),
@@ -155,6 +172,17 @@ async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
             QUIT.notify_one();
             json!(true)
         }
+        // everything on or off. "stay": somebody other than the window wants it, so it does not end with the window
+        ("switch", _) => {
+            if v["stay"] == true {
+                OURS.store(false, Relaxed);
+            }
+            match hub.switch(v["on"] == true) {
+                Ok(()) => json!(true),
+                Err(e) => error(e.to_string()),
+            }
+        }
+        ("invite", _) if hub.off() => error("off".into()),
         ("invite", _) => json!({"code": hub.open_invite()}),
         ("uninvite", _) => {
             hub.close_invite();

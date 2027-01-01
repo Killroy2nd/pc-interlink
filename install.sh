@@ -69,4 +69,10 @@ echo "Everything is here."
 echo; [ -z "$ready" ] && echo "Building. The first time this takes some minutes ..."
 if [ -n "$ready" ]; then "$R/dev/menu.sh" --ready; else "$R/dev/menu.sh"; fi || { echo "That did not work. The lines above say why."; exit 1; }
 echo; echo "Done. PC Interlink is in your app menu. Keep this folder, the entry points into it."
+P=$R/out/app/pc/window/panel.py
+if [ -t 0 ] && [ -f "$P" ] && python3 "$P" --can && ! [ -L "${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/io.github.killroy2nd.PCInterlink" ]; then
+  echo; echo "GNOME can show a button for it in the top right menu, beside Wi-Fi and Bluetooth: on, off, send a file."
+  echo "It is a small extension, only for you. GNOME shows it after you have logged out and in once."
+  printf 'Add it? [y/N] '; read -r yes; case "$yes" in y|Y|yes) python3 "$P" --install ;; *) echo "Not added. You can do it later in the settings of PC Interlink." ;; esac
+fi
 [ -f "$R/out/PC-Interlink-debug.apk" ] || echo "The phone app is built separately: see \"The phone app\" in $([ -f "$R/docs/DETAILS.md" ] && echo docs/DETAILS.md || echo README.md)."

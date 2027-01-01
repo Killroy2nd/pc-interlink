@@ -175,6 +175,8 @@ pub struct Hub {
     #[allow(clippy::type_complexity)]
     file_locks: Mutex<HashMap<(Fp, String), Arc<Mutex<()>>>>,
     tls: TlsAcceptor,
+    /// what is open to the network while switched on
+    open: Mutex<Option<Open>>,
     pub remote: crate::remote::Remote,
     pub bright: crate::bright::Bright,
 }
@@ -209,6 +211,17 @@ where
     .await;
 }
 
+/// The open port and the search; both end with this.
+struct Open {
+    accept: AbortHandle,
+    _finder: Option<finder::Finder>,
+}
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.accept.abort();
+    }
+}
+
 /// Gives a stranger's place free again.
 struct Place(Arc<Hub>, u64);
 impl Drop for Place {
@@ -232,13 +245,13 @@ impl Hub {
             let (n, k) = (names::device(&cfg.name, "My PC"), cfg.kind.clone());
             store.change(|s| (s.name, s.kind) = (n, k));
         }
-        let listener = listen(cfg.port)?;
         let tls = TlsAcceptor::from(Arc::new(me.server().map_err(io::Error::other)?));
         let hub = Arc::new(Hub {
-            port: AtomicU64::new(listener.local_addr()?.port() as u64),
+            port: AtomicU64::new(0),
             cfg,
             me,
             tls,
+            open: Default::default(),
             store: Mutex::new(store),
             peers: Default::default(),
             invite: Default::default(),
@@ -255,7 +268,9 @@ impl Hub {
         crate::remote::start(&hub);
         crate::bright::start(&hub);
         hub.tidy();
-        tokio::spawn(accept_loop(hub.clone(), listener));
+        if !hub.off() {
+            hub.open_up()?;
+        }
         for p in hub.store.lock().unwrap().paired() {
             hub.start_calling(p);
         }
@@ -263,12 +278,49 @@ impl Hub {
         tokio::spawn(async move { h.watch_hours().await });
         let h = hub.clone();
         tokio::spawn(async move { watch_sleep(h).await });
-        if hub.cfg.mdns
-            && let Err(e) = finder::start(&hub)
-        {
-            eprintln!("searching the network does not work: {e}");
-        }
         Ok(hub)
+    }
+
+    fn open_up(self: &Arc<Self>) -> io::Result<()> {
+        let mut open = self.open.lock().unwrap();
+        if open.is_some() {
+            return Ok(());
+        }
+        let l = listen(self.cfg.port)?;
+        self.port.store(l.local_addr()?.port() as u64, Relaxed);
+        let accept = tokio::spawn(accept_loop(self.clone(), l)).abort_handle();
+        let finder = self.cfg.mdns.then(|| finder::start(self)).and_then(|f| f.inspect_err(|e| eprintln!("searching the network does not work: {e}")).ok());
+        *open = Some(Open { accept, _finder: finder });
+        Ok(())
+    }
+    pub fn off(&self) -> bool {
+        self.look(|s| s.off)
+    }
+    /// The one switch for everything. Off: every line closed, no search, no open port, and it stays
+    /// so after a restart. The single lines keep their own choice.
+    pub fn switch(self: &Arc<Self>, on: bool) -> io::Result<()> {
+        if on {
+            self.open_up()?;
+            self.change(|s| s.off = false);
+            for p in self.paired() {
+                if self.wanted(p) == Some(true) {
+                    self.nudge(p)
+                }
+            }
+        } else {
+            self.change(|s| s.off = true);
+            self.close_invite();
+            self.open_near(false);
+            drop(self.open.lock().unwrap().take());
+            self.strangers.lock().unwrap().drain(..).for_each(|s| s.2.abort());
+            for p in self.paired() {
+                if let Some(l) = self.live(p) {
+                    let _ = l.kick.send(Kick::Off);
+                }
+            }
+        }
+        self.event(json!({"ev": "switch", "on": on}));
+        Ok(())
     }
 
     pub fn port(&self) -> u16 {
@@ -329,7 +381,7 @@ impl Hub {
         }
     }
     fn wanted(&self, p: Fp) -> Option<bool> {
-        self.look(|s| s.peer(&p.hex()).map(|p| p.line))
+        self.look(|s| s.peer(&p.hex()).map(|p| p.line && !s.off))
     }
 
     /// After a crash or a long time.
@@ -563,6 +615,9 @@ impl Hub {
         a: SocketAddr,
         p: Option<Fp>,
     ) -> Result<(Fp, Reader<impl tokio::io::AsyncRead + Unpin + Send + use<>>, impl AsyncWrite + Unpin + Send + use<>), Lost> {
+        if self.off() {
+            return Err(Lost::OffHere);
+        }
         let tcp = timeout(self.cfg.timing.connect, TcpStream::connect(a))
             .await
             .map_err(|_| Lost::Unreachable)?
@@ -714,11 +769,18 @@ impl Hub {
         self.event(v)
     }
 
+    /// For a button in the panel: no files, no messages.
+    pub fn brief(&self) -> Value {
+        let s = self.status();
+        let keep = |p: &Value| json!({"fp": p["fp"], "name": p["name"], "kind": p["kind"], "state": p["state"], "battery": p["battery"]});
+        json!({"on": s["on"], "version": s["version"], "peers": s["peers"].as_array().map(|l| l.iter().map(keep).collect::<Vec<_>>())})
+    }
     pub fn status(&self) -> Value {
+        let off = self.off();
         let peers: Vec<Value> = self.look(|s| s.peers.clone()).into_iter().map(|p| {
             let rt = self.rt(Fp::parse(&p.fp).unwrap());
             let why = rt.why.lock().unwrap().as_ref().map(|w| w.word());
-            let state = if rt.live.lock().unwrap().is_some() { "on" } else if !p.line || why.is_some_and(|w| w != "replaced" && w != "closed") { "off" } else { "trying" };
+            let state = if rt.live.lock().unwrap().is_some() { "on" } else if off || !p.line || why.is_some_and(|w| w != "replaced" && w != "closed") { "off" } else { "trying" };
             let x = rt.extras.lock().unwrap();
             json!({"v": x.version, "app": x.app, "app_state": x.app_state, "keep": p.keep, "until": p.until, "notes_on": p.notes, "texts_on": p.texts, "texts": x.texts, "may_control": p.may_control, "may_power": p.may_power, "battery": x.battery.map(|b| json!({"pct": b.0, "charging": b.1})), "notes": x.notes,
                 "fp": p.fp, "name": p.name, "kind": p.kind, "pic": p.pic, "line": p.line, "state": state, "why": why,
@@ -726,7 +788,7 @@ impl Hub {
         }).collect();
         let unsaved = self.store.lock().unwrap().unsaved;
         let near = self.near_status();
-        self.look(|s| json!({"version": crate::app("version"), "phone_app": s.phone_app.as_ref().map(|a| &a.version), "me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
+        self.look(|s| json!({"version": crate::app("version"), "on": !off, "phone_app": s.phone_app.as_ref().map(|a| &a.version), "me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
             "peers": peers, "outs": s.outs, "ins": s.ins, "past": s.past, "log": s.log, "unsaved": unsaved, "near": near, "remote": self.remote_status()}))
     }
 }

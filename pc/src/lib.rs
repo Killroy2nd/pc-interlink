@@ -16,6 +16,10 @@ pub mod bright;
 pub mod remote;
 pub mod session;
 pub mod store;
+pub mod tray;
+
+/// Started by a window, which may end it again. A switch in the panel takes that right away.
+pub static OURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Name and id of the app, from the one place where they stand.
 pub fn app(key: &str) -> &'static str {

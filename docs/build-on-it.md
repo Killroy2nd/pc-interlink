@@ -50,6 +50,9 @@ If the file is missing, the window is closed (or was killed: then the file is ol
 
 **Everything else** goes through the local socket of `pcinterlinkd`, `io.github.killroy2nd.PCInterlink.sock` in `$XDG_RUNTIME_DIR`, for example `{"do": "status"}` and a line break.
 
+- `{"do": "switch", "on": false}` switches everything off: lines closed, no search, no port open, also after a restart of the program. `"on": true` undoes it. With `"stay": true` the program goes on when the window that started it is closed.
+- `{"do": "watch", "brief": true}` answers with a short state, `{"on": …, "peers": [{"fp", "name", "state", "battery"}]}`, and sends it again as `{"ev": "brief", …}` whenever it changes. The button for GNOME lives on this.
+
 ## Writing another program that speaks it
 
 For Windows, macOS, another desktop, a tablet. [protocol.md](protocol.md) is meant to be enough; where it is not, the Kotlin in `phone/core` is the shorter of the two to read (and a bug report is welcome).

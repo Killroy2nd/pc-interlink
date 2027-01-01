@@ -1,0 +1,7 @@
+{
+  "uuid": "io.github.killroy2nd.PCInterlink",
+  "name": "PC Interlink",
+  "description": "Switches PC Interlink on and off from the quick settings, and shows which device is connected.",
+  "shell-version": ["50", "51"],
+  "url": "https://github.com/Killroy2nd/pc-interlink"
+}

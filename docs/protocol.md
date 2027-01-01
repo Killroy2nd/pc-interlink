@@ -189,7 +189,7 @@ This is the first version and there has been no second one yet, so the rules bel
 - `v` in `pair_start` has the same meaning and never stops a pairing; what counts is the `hello` that follows.
 - A higher `v` is for additions that both sides must know about at once. So far there has been no need for one.
 - **A change that older programs would misread** needs a new ALPN name, such as `pcinterlink/2`. A caller that offers only a name the other side does not have is refused in the handshake. To serve both for a while, offer both names and use the one that was agreed. (A caller that offers no name at all is let in and treated as version 1.)
-- The `v` in a pairing code, and in the mDNS entry, is something else: the number of that format. A pairing code with another one than 1 is not accepted, because its secret could not be read safely; the mDNS entry's is not looked at.
+- The `v` in a pairing code, and in the mDNS entry, is something else: the number of that format. A pairing code with another one than 1 is not accepted, because its secret could not be read safely (a higher one is worth the sentence that a newer program is needed, from 0.2.2 on); the mDNS entry's is not looked at.
 
 ## Values to check another program against
 

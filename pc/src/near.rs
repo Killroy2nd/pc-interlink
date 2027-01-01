@@ -42,7 +42,7 @@ impl Hub {
     }
     /// The page is open, or closed again.
     pub fn open_near(&self, on: bool) {
-        *self.near.until.lock().unwrap() = on.then(|| Instant::now() + OPEN_FOR);
+        *self.near.until.lock().unwrap() = (on && !self.off()).then(|| Instant::now() + OPEN_FOR);
         self.near.change.notify_one();
     }
     pub fn near_left(&self) -> Option<Duration> {

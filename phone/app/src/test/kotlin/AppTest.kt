@@ -239,7 +239,9 @@ class CodeTest {
         val l = File(javaClass.getResource("/qr.txt")!!.file).readLines(); val rows = l.drop(1); val k = 6; val n = (rows.size + 8) * k
         val y = ByteArray(n * n) { i -> val a = i / n / k - 4; val b = i % n / k - 4; if (rows.getOrNull(a)?.getOrNull(b) == '#') 16 else -21 }
         val t = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(PlanarYUVLuminanceSource(y, n, n, 0, 0, n, n, false)))).text
-        assertEquals(l[0], t); assertNotNull(Code.parse(t))
+        assertEquals(l[0], t); assertNotNull(Code.parse(t)); assertFalse(Code.newer(t))
+        val later = t.replace("?v=1&", "?v=2&g=300&"); assertNull(Code.parse(later)); assertTrue(Code.newer(later)); assertTrue(Code.newer("pcinterlink://pair?x=1&v=14"))
+        for (s in listOf("", "https://example.com/?v=2", "pcinterlink://pair?v=1", "pcinterlink://pair?v=0", "pcinterlink://pair?v=two", "pcinterlink://pair?f=v=2", later + "x".repeat(2000))) assertFalse(s, Code.newer(s))
     }
 }
 

@@ -86,6 +86,7 @@ try:
     step(w, 'failed'); click('near-0'); step(w, 'words'); until('number again', lambda: has('Same number on both?')); desk.ask('answer', yes=False); until('the other one said no', lambda: has('The other one said no')); step(w, 'failed')
     # ---- a slip, then the other one starts
     app.win.find('do-near-code').set_text('AAAA AAAA'); click('near-go'); until('a wrong code is explained', lambda: has('not a whole code')); check('what was typed stays', has('AAAA AAAA'))
+    for t, says in (('pcinterlink://pair?v=2&g=300&f=x', 'needs a newer PC Interlink'), ('pcinterlink://pair?v=1&f=x', 'the code for a phone')): app.win.find('do-near-code').set_text(t); click('near-go'); until('a code for the camera: ' + says, lambda: has(says))
     app.win.find('do-near-code').set_text('10.9.0.77'); click('near-go'); until('nobody there', lambda: has('Nobody answers there')); shot('07-nobody')
     desk.ask('join_near', fp=me.fp_); x = step(w, 'words'); until('asked from there', lambda: has(*x['number'].split(), 'Workbench')); desk.ask('answer', yes=True); click('same')
     until('names', lambda: has('What do you call them?', 'The other device', 'Workbench')); fits('names', True); shot('08-names'); ring('08-names', 'paired', '10-names'); check('the page is closed in the network', me.status()['near'] is None)

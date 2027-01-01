@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The page "Another PC or Steam Deck": both have it open, one click, the same number on both, two times yes. No camera."""
+import re
 from gi.repository import GLib, Gtk
 import place
 from look import APP, Icon
@@ -7,7 +8,8 @@ from look import APP, Icon
 NEAR_FAIL = {'refused_here': 'You said the numbers differ. Nothing was linked.', 'refused': 'The other one said no. Nothing was linked.', 'too_late': 'That took too long.', 'lost': 'The line broke in between.', 'silent': 'The other one did not answer in time.',
              'not_open': 'This page is not open on the other one any more. Open it there and press again.', 'busy': 'Another question is still open on one of the two. Press on one of them only, not on both.',
              'unreachable': 'Nobody answers there. Are both in the same network, and is this page open on the other one?', 'stranger': 'Another device answers at that address. Nothing was linked.', 'myself': 'That is the code of this device. Type the one that the other one shows.',
-             'code': 'This is not a whole code. It has eight signs, such as K7QF 2M9X.', 'gone': 'It is not in the list any more.'}
+             'code': 'This is not a whole code. It has eight signs, such as K7QF 2M9X.', 'newer': 'This code needs a newer PC Interlink.', 'phone': 'That is the code for a phone. Type the short one, with eight signs.',
+             'gone': 'It is not in the list any more.'}
 
 
 class NearPage:
@@ -25,6 +27,8 @@ class NearPage:
         self.draw(True)
     def _ask_near(self, who, **k):
         p = self.pairing; p.update(busy=who, fail=None)
+        if k.get('code', '').strip().startswith('pcinterlink://pair?'):  # somebody put in what belongs into the camera of a phone
+            p.update(busy=None, fail=NEAR_FAIL['newer' if re.search(r'[?&]v=(?!1(&|$))[1-9][0-9]{0,8}(&|$)', k['code'].strip()) else 'phone']); return self.draw(True)
         def got(r):
             if r is not True and self.pairing is p and p['step'] == 1: p.update(busy=None, fail=NEAR_FAIL['code' if 'code' in k else 'gone']); self.draw(True)
         self.c.ask('join_near', got, **k); self.draw(True)
@@ -38,7 +42,7 @@ class NearPage:
             wait = Gtk.Spinner(spinning=True); wait.set_size_request(28, 28); rows = [T.css(T.box(T.middle(wait), T.text('Looking for it …', 'b', x=True), gap=14), 'card')]
         left = T.col(T.text('Another PC or Steam Deck', 'cond xl'), T.text(p['fail'], 'bad b s') if p['fail'] else None,
                      T.text(f'Asking {p["busy"]} …' if p['busy'] else f'Open this page on the other one too: {APP["name"]}, Add a device, Another PC or Steam Deck. Then press its name, on one of the two.', 's'), T.col(*rows, gap=10), gap=18, x=True)
-        e = Gtk.Entry(text=p['typed'], max_length=60, hexpand=True, name='do-near-code', placeholder_text='Code of the other one'); T.css(e, 's'); e.update_property([Gtk.AccessibleProperty.LABEL], ['Code of the other one'])
+        e = Gtk.Entry(text=p['typed'], max_length=2000, hexpand=True, name='do-near-code', placeholder_text='Code of the other one'); T.css(e, 's'); e.update_property([Gtk.AccessibleProperty.LABEL], ['Code of the other one'])
         e.connect('changed', lambda e: p.update(typed=e.get_text())); go = lambda *_: p['typed'].strip() and not p['busy'] and self._ask_near('the other one', code=p['typed']); e.connect('activate', go)
         link = self.button('Link', 'near-go', go, c='go'); link.set_sensitive(not p['busy'])
         right = T.css(T.col(T.text('Not in the list?', 'cond h2'), T.text('This code stands for the address of this device:', 'soft'), T.text(n['code'] or 'not in a network', 'code cond'), T.text('Type it on the other one, or type the other one’s code here:', 'soft'), T.box(e, link, gap=8),

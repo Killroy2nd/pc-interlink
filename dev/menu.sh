@@ -7,7 +7,9 @@
 R=$(dirname "$(dirname "$(readlink -f "$0")")"); D=${XDG_DATA_HOME:-$HOME/.local/share}
 ID=$(sed -n 's/^id=//p' "$R/app.conf"); NAME=$(sed -n 's/^name=//p' "$R/app.conf")
 E=$D/applications/$ID.desktop; I=$D/icons/hicolor/scalable/apps/$ID.svg
-if [ "$1" = --remove ]; then rm -fv "$E" "$I"; exit; fi
+if [ "$1" = --remove ]; then
+  P=$R/out/app/pc/window/panel.py; [ -f "$P" ] && python3 "$P" --remove
+  rm -fv "$E" "$I" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$ID.desktop"; exit; fi
 [ -e "$R/out/HOLD" ] && { echo "out/HOLD: the copy in the menu stays as it is"; exit 0; }
 have=$(sed -n 's/^version=//p' "$R/out/app/app.conf" 2> /dev/null); mine=$(sed -n 's/^version=//p' "$R/app.conf")
 if [ "$1" = --ready ] && [ -n "$have" ] && [ "$have" != "$mine" ] && [ "$(printf '%s\n%s\n' "$have" "$mine" | sort -V | tail -1)" = "$have" ]; then
@@ -17,7 +19,7 @@ B=$R/pc/window/pcinterlinkd; [ -x "$B" ] || B=$R/pc/target/release/pcinterlinkd 
 [ "$1" = --ready ] || "$R/dev/run.sh" cargo build --release --manifest-path "$R/pc/Cargo.toml"
 # a copy, so that work on the source never breaks the app in daily use; a running one keeps its old files
 N=$R/out/app.new; rm -rf "$N"; mkdir -p "$N/pc/window" "$(dirname "$E")" "$(dirname "$I")"
-cp "$R"/pc/window/*.py "$R"/pc/window/style.css "$B" "$N/pc/window/"; [ -f "$R/out/PC-Interlink-debug.apk" ] && cp "$R/out/PC-Interlink-debug.apk" "$N/pc/window/phone.apk"; cp -r "$R/shared" "$R/app.conf" "$N/"
+cp "$R"/pc/window/*.py "$R"/pc/window/style.css "$B" "$N/pc/window/"; cp -r "$R/pc/window/panel" "$N/pc/window/"; [ -f "$R/out/PC-Interlink-debug.apk" ] && cp "$R/out/PC-Interlink-debug.apk" "$N/pc/window/phone.apk"; cp -r "$R/shared" "$R/app.conf" "$N/"
 rm -rf "$R/out/app"; mv "$N" "$R/out/app"
 cp "$R/pc/window/icon.svg" "$I"
 cat > "$E" <<X

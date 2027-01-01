@@ -21,5 +21,8 @@ class Code(val fp: String, val secret: String, val at: List<InetSocketAddress>, 
             val at = q["a"]!!.split(',').filter(ADDRESS::matches).take(8).map { InetSocketAddress(it, port) }
             Code(b("f", 32), b("s", 16), at, Names.device(URLDecoder.decode(q["n"] ?: "", "UTF-8"), "PC"))
         } catch (e: Exception) { null }
+
+        /** One of ours, but of a kind that came later: nothing in it is believed, it is only worth a sentence. */
+        fun newer(s: String) = s.length <= 2000 && s.trim().startsWith(START) && s.trim().removePrefix(START).split('&').any { Regex("v=[1-9][0-9]{0,8}").matches(it) && it != "v=1" }
     }
 }

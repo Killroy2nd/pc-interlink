@@ -51,7 +51,7 @@ if os.getuid():
 shutil.rmtree(T)
 # ---- an older package leaves a newer copy, which an update brought, as it is
 T = tempfile.mkdtemp(); S = T + '/pkg'
-for d in ('dev', 'pc/window', 'shared', 'out/app'): os.makedirs(f'{S}/{d}')
+for d in ('dev', 'pc/window/panel', 'shared', 'out/app'): os.makedirs(f'{S}/{d}')
 shutil.copy(ROOT + '/dev/menu.sh', S + '/dev')
 for f in ('a.py', 'style.css', 'icon.svg', 'pcinterlinkd'): open(f'{S}/pc/window/{f}', 'w').close()
 os.chmod(S + '/pc/window/pcinterlinkd', 0o755)

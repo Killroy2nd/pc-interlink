@@ -115,6 +115,7 @@ The app says this too, on the page where it matters.
 | Graphics (`--device=dri`) | drawing with the graphics chip |
 | Downloads (`--filesystem=xdg-download`) | received files. It cannot see any other folder; files you pick or drop are handed to it one by one |
 | Media players (`--talk-name=org.mpris.MediaPlayer2.*`) | pause and play from a phone, only after you allowed it |
+| Tray (`--talk-name=org.kde.StatusNotifierWatcher`) | a sign on the Deck's desktop, with on, off, ring and "Send a file" |
 | Power (`--system-talk-name=org.freedesktop.login1`) | lock, sleep, turn off, brightness of the built-in screen, only after you allowed it |
 
 Pointer and keyboard, notifications, and going on without a window are no fixed permissions: it asks the desktop each time, and the desktop asks you or tells you.

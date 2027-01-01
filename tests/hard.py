@@ -593,6 +593,24 @@ def turned_off_by_a_person():
 
 
 @test
+def switched_off_altogether():
+    """The one switch: nothing open, nothing searched, nothing called, also after a restart; the single lines keep their choice."""
+    a, b = duo(mdns=True); c = Device('Third', '10.9.0.9'); pair(a, c); wait('both', lambda: a.on(b) and a.on(c)); a.ask('line', peer=c.fp_, on=False); wait('c off', lambda: not a.on(c))
+    def sockets(d): return [l for l in net.sh('ss -Hltunp', d.ns).splitlines() if f'pid={d.proc.pid},' in l]
+    assert sockets(a) and a.status()['on']; src = make(b, 'late.bin', 300_000); a.ask('switch', on=False)
+    wait('off on both', lambda: not a.on(b) and not b.on(a)); wait('the phone knows why', lambda: b.peer(a)['why'] == 'off_there')
+    def dead():
+        wait('nothing open', lambda: not sockets(a)); s = a.status(); assert s['on'] is False and {p['state'] for p in s['peers']} == {'off'}, s
+        assert a.ask('invite') == {'error': 'off'}; a.ask('near', on=True); assert a.status()['near'] is None
+    dead(); b.send(a, src); a.ask('nudge'); b.ask('nudge', peer=a.fp_); time.sleep(1.5); assert not a.on(b) and not b.on(a); dead()
+    a.stop(); a.start(); time.sleep(1); dead(); assert not a.on(b), 'forgot it after a restart'
+    for _ in range(5): a.ask('switch', on=True); a.ask('switch', on=False)
+    time.sleep(.3); dead(); a.ask('switch', on=True); a.ask('switch', on=True)
+    wait('back by itself', lambda: a.on(b) and b.on(a)); assert sockets(a) and not a.on(c) and a.peer(c)['line'] is False
+    wait('the file that waited', lambda: any(x['name'] == 'late.bin' and x['ok'] for x in a.status()['past']))
+
+
+@test
 def every_choice_survives():
     """Everything that can be chosen, one after the other, then both programs are stopped, once politely and once not."""
     a, b = duo(); d = a.dir + '/elsewhere'; os.mkdir(d)

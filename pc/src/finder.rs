@@ -8,20 +8,30 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use tokio::task::AbortHandle;
 
 pub const SERVICE: &str = "_pcinterlink._tcp.local.";
 pub const OPEN: &str = "_pcinterlink-new._tcp.local.";
 
-pub fn start(hub: &Arc<Hub>) -> Result<(), mdns_sd::Error> {
+/// Searches and announces until it is dropped.
+pub struct Finder(ServiceDaemon, String, [AbortHandle; 2]);
+impl Drop for Finder {
+    fn drop(&mut self) {
+        self.2.iter().for_each(|t| t.abort());
+        let _ = self.0.unregister(&self.1);
+        let _ = self.0.unregister(&self.1.replace(SERVICE, OPEN));
+        let _ = self.0.shutdown();
+    }
+}
+
+pub fn start(hub: &Arc<Hub>) -> Result<Finder, mdns_sd::Error> {
     let d = ServiceDaemon::new()?;
     let tag = hub.me.fp.tag();
     let info = ServiceInfo::new(SERVICE, &tag, &format!("{tag}.local."), "", hub.port(), &[("v", "1")][..])?;
     d.register(info.enable_addr_auto())?;
     let found = d.browse(SERVICE)?;
     let h = hub.clone();
-    let keep = d.clone();
-    tokio::spawn(async move {
-        let _keep = keep;
+    let known = tokio::spawn(async move {
         while let Ok(e) = found.recv_async().await {
             let ServiceEvent::ServiceResolved(i) = e else { continue };
             let tag = tag_of(i.get_fullname());
@@ -30,9 +40,10 @@ pub fn start(hub: &Arc<Hub>) -> Result<(), mdns_sd::Error> {
                 h.found(p, addresses(&i));
             }
         }
-    });
-    tokio::spawn(near(hub.clone(), d));
-    Ok(())
+    })
+    .abort_handle();
+    let open = tokio::spawn(near(hub.clone(), d.clone())).abort_handle();
+    Ok(Finder(d, format!("{tag}.{SERVICE}"), [known, open]))
 }
 
 fn tag_of(name: &str) -> String {

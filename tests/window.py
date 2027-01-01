@@ -230,9 +230,17 @@ try:
         now = switches()
         for k, (page, on) in now.items():
             app.show_page(page); run(.2)
-            if app.win.find('do-' + k) and isinstance(app.win.find('do-' + k), S_) and app.win.find('do-' + k).on == on: click(k); run(.3)
-        want = {k: not on for k, (page, on) in now.items()}; anew(); got = {k: False for k in want} | {k: on for k, (page, on) in switches().items()}  # on the page Messages one that is off is a button
+            if k not in ('switch', 'autostart') and app.win.find('do-' + k) and isinstance(app.win.find('do-' + k), S_) and app.win.find('do-' + k).on == on: click(k); run(.3)
+        want = {k: not on if k not in ('switch', 'autostart') else on for k, (page, on) in now.items()}; anew(); got = {k: False for k in want} | {k: on for k, (page, on) in switches().items()}  # on the page Messages one that is off is a button
         check(f'every switch {turn}, and kept: ' + str({k: (v, got.get(k)) for k, v in want.items() if got.get(k) != v}), all(got.get(k) == v for k, v in want.items()))
+    # off means off, here as well as for the phone; "start with the computer" is one file; the button for GNOME only where it can be
+    app.show_page('settings'); check('no button offered where there is no GNOME', not app.win.find('do-panel')); click('switch'); until('off', lambda: pc.status()['on'] is False); app.show_page('home'); until('the page says so', lambda: has('PC Interlink is switched off')); until('the phone knows why', lambda: phone.peer(pc)['why'] == 'off_there'); shot('switched-off'); problems('switched off')
+    for p in ('connection', 'messages', 'remote'): app.show_page(p); check('off on ' + p, has('PC Interlink is switched off'))
+    app.show_page('files'); check('files can still be looked at', not has('PC Interlink is switched off')); app.show_page('home'); click('switch-on'); until('on again', lambda: pc.on(phone) and not has('PC Interlink is switched off'))
+    own, A.autostart = A.autostart, lambda file=True: own() if file else '/odd "$place"/100%/pcinterlinkd'; app.show_page('settings'); f = own(); check('not with the computer at first', not os.path.exists(f) and f.startswith(S)); click('autostart'); run(.2)
+    from gi.repository import GLib as G_; k = G_.KeyFile(); k.load_from_file(f, 0); check('the entry names the program, letter by letter', G_.shell_parse_argv(k.get_string('Desktop Entry', 'Exec').replace('%%', '%'))[1] == ['/odd "$place"/100%/pcinterlinkd']); shot('settings-computer'); click('autostart'); run(.2); check('and off again', not os.path.exists(f)); A.autostart = own
+    app.pick_for('f' * 64); run(.2); check('an unknown device opens nothing', app.win.page == 'settings')
+    chosen = []; was = app.win.choose; app.win.choose = lambda: chosen.append(app.win.pick); app.pick_for(phone.fp_); run(.2); check('from the panel: the question which files, for that device', chosen == [phone.fp_] and app.win.page == 'files'); app.win.choose = was
     for k in ('hour', 'always', 'home'): app.show_page('connection'); click('keep-' + k); run(.1)
     for k in ('home', 'always'): click('keep-' + k)
     app.show_page('settings'); click('theme-light'); click('folder-' + fp); click('to-1'); run(.3); f = pc.peer(phone)['folder']; anew()
@@ -256,6 +264,18 @@ try:
     for turn, stay, after in (('on', True, True), ('off again in a later window', False, False), ('off from the start', False, False)):
         json.dump({'stay': stay}, open(f'{two}/config/{A.APP["id"]}/window.json', 'w')); w = subprocess.Popen([sys.executable, ROOT + '/pc/window/app.py'], env=env2, stderr=subprocess.DEVNULL)
         until('it runs', lives); run(1.5); w.terminate(); until('window closed', lambda: w.poll() is not None); run(1); check(f'stay connected, {turn}', lives() == after)
+    # ---- a start without the background program: a plain sentence after some seconds, and a way on
+    bare = S + '/bare'; os.makedirs(bare); C = A.Client; real = (app.win.c, app.win.s)
+    def start(program, kind=0o755):
+        f = bare + '/pcinterlinkd'; os.path.exists(f) and os.remove(f)
+        if program: open(f, 'w').write(program); os.chmod(f, kind)
+        app.win.c = C(bare + '/sock', f, A.APP['version'], lambda: False, app.win.on_state, lambda e: None); app.win.on_state(None); until('first only a moment', lambda: has('One moment …'), 3); return f
+    for what, program, kind, says in (('missing', None, 0, ('pcinterlinkd, is missing', 'install.sh')), ('broken', '#!/bin/sh\necho "libfoo.so.9: not found" >&2; exit 127\n', 0o755, ('does not start', 'libfoo.so.9: not found')), ('not allowed', 'x', 0o644, ('does not start', 'Permission denied')), ('silent', '#!/bin/sh\nexec sleep 99\n', 0o755, ('has started but cannot be reached',))):
+        f = start(program, kind); until('no program, ' + what, lambda: has(*says)); check('a button', app.win.find('do-once-more')); problems('no program'); what == 'broken' and shot('no-program')
+        if what != 'silent': app.win.c.close(False)
+    os.remove(f); open(f, 'w').write(f'#!/bin/sh\nexec {net.PC_BIN} --dir {bare}/d --downloads {bare} --port 0 --no-mdns "$@"\n'); os.chmod(f, 0o755); click('once-more'); until('there it is', lambda: app.win.s and not has('One moment …'))
+    pid = app.win.c.child.pid; os.kill(pid, 19); app.win.c.state = None; app.win.c.since -= 9; app.win.on_state(None); until('runs but does not answer', lambda: has('does not answer')); click('once-more'); until('a new one', lambda: app.win.s and app.win.c.child.pid != pid); app.win.c.close(False)
+    app.win.c, s = real; app.win.on_state(s)
     # ---- after an update: the older background program goes by itself, but not in the middle of a file
     OLD = ROOT + '/out/old/pc/target/debug/pcinterlinkd'
     if os.path.exists(OLD):

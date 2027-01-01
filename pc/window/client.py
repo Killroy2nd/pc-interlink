@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The window's side of the local socket: one JSON object per line, both ways. Starts the background program if it is not there."""
-import json, os, signal, subprocess, time
+import json, os, signal, subprocess, tempfile, time
 from gi.repository import Gio, GLib
 import place
 
@@ -12,9 +12,11 @@ class Client:
         self.version, self.engaged, self.ended, self.looking, self.stir = version, engaged, None, False, 0
         self.on_state, self.on_event = on_state, on_event
         self.state, self.child, self.out, self.waiting, self.n, self.asked, self.closed, self.tries = None, None, None, {}, 0, False, False, 0
+        self.since, self.failed, self.said, self.timer = time.monotonic(), '', None, 0
         self.again()
 
     def again(self):
+        self.timer = 0
         if self.closed: return False
         c = Gio.SocketClient()
         c.connect_async(Gio.UnixSocketAddress.new(self.path), None, self._connected)
@@ -25,12 +27,37 @@ class Client:
         except GLib.Error:
             self.tries += 1
             if self.program and (self.child is None or self.child.poll() is not None) and self.tries % 20 == 1:
-                try: self.child = subprocess.Popen([self.program, *self.extra, '--for-window', '--socket', self.path], stdin=subprocess.DEVNULL)
-                except OSError as e: print('cannot start the background program:', e)
-            GLib.timeout_add(100 if self.tries < 50 else 1000, self.again); return
+                if self.child: self._why()
+                # the second time its words are kept, to show them: into a file, because a closed pipe would end it later
+                self.said = tempfile.TemporaryFile() if self.child else None
+                try: self.child = subprocess.Popen([self.program, *self.extra, '--for-window', '--socket', self.path], stdin=subprocess.DEVNULL, stderr=self.said); self.failed = self.failed if self.said else ''
+                except OSError as e: self.failed = e.strerror or str(e); print('cannot start the background program:', e)
+            self.timer = GLib.timeout_add(100 if self.tries < 50 else 1000, self.again); return
         self.tries, self.stir = 0, time.monotonic()
         self.out = self.conn.get_output_stream(); self.inp = Gio.DataInputStream.new(self.conn.get_input_stream())
         self.ask('watch', then=self._full); self._read()
+
+    def _why(self):
+        if self.said:
+            self.said.seek(0); l = [x for x in self.said.read(4000).decode(errors='replace').splitlines() if x.strip()]
+            if l: self.failed = l[-1].strip()[:200]
+    def trouble(self):
+        """None while all is well or it is only a moment; else a sentence what is wrong, one what helps, and the program's own words."""
+        if self.state or self.closed or time.monotonic() - self.since < 5: return None
+        if self.out: return 'The background program runs but does not answer.', 'Press “Try again”. If that does not help, log out and in again.', ''
+        if not self.program or not os.path.exists(self.program): return 'The background program, pcinterlinkd, is missing.', 'It belongs to this window and holds the line to your devices. Run install.sh again in the folder PC Interlink came from, or unpack the package once more.', ''
+        if self.child is None or self.child.poll() is not None: self._why(); return 'The background program does not start.', 'Press “Try again”. If it stays like this, run install.sh again in the folder PC Interlink came from: it says what is missing.', self.failed
+        return 'The background program has started but cannot be reached.', 'Press “Try again”. If that does not help, log out and in again.', self.failed
+    def once_more(self):
+        """The button. Ends only what this window started itself."""
+        self.since = time.monotonic()
+        if self.timer: GLib.source_remove(self.timer); self.timer = 0
+        if self.child and self.child.poll() is None:
+            self.child.terminate()
+            try: self.child.wait(2)
+            except subprocess.TimeoutExpired: self.child.kill(); self.child.wait()
+        if self.out: self.conn.get_socket().shutdown(True, True); return  # reading ends, and that calls again
+        self.tries = 0; self.again()
 
     def _read(self): self.inp.read_line_async(GLib.PRIORITY_DEFAULT, None, self._line)
     def _line(self, inp, res):
@@ -38,7 +65,7 @@ class Client:
         except GLib.Error: line = None
         if line is None:
             self.out, self.waiting = None, {}
-            if not self.closed: self.state = None; self.on_state(None); GLib.timeout_add(300, self.again)
+            if not self.closed: self.state = None; self.since = time.monotonic(); self.on_state(None); GLib.timeout_add(300, self.again)
             return
         v = json.loads(line)
         if 'ev' in v:

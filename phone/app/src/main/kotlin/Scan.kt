@@ -11,6 +11,7 @@ import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
@@ -31,7 +32,7 @@ private class Eye(c: Context, val found: (Code) -> Unit, val trouble: () -> Unit
     private val thread = HandlerThread("eye").apply { start() }; private val on = Handler(thread.looper)
     private val pictures = ImageReader.newInstance(W, H_, ImageFormat.YUV_420_888, 2)
     private val reader = MultiFormatReader().apply { setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true, DecodeHintType.ALSO_INVERTED to true)) }
-    private var camera: CameraDevice? = null; @Volatile private var over = false; private var bytes = ByteArray(0)
+    private var camera: CameraDevice? = null; @Volatile private var over = false; private var told = -6000L; private var bytes = ByteArray(0)
 
     init { surfaceTextureListener = this; pictures.setOnImageAvailableListener(::look, on) }
 
@@ -43,7 +44,9 @@ private class Eye(c: Context, val found: (Code) -> Unit, val trouble: () -> Unit
             val n = y.buffer.remaining(); y.buffer.get(bytes, 0, n)
             p = PlanarYUVLuminanceSource(bytes, y.rowStride, (n + y.rowStride - 1) / y.rowStride, 0, 0, minOf(i.width, y.rowStride), minOf(i.height, n / y.rowStride), false)
         } finally { i.close() }
-        val code = try { Code.parse(reader.decodeWithState(BinaryBitmap(HybridBinarizer(p))).text) } catch (_: ReaderException) { null } finally { reader.reset() }
+        val text = try { reader.decodeWithState(BinaryBitmap(HybridBinarizer(p))).text } catch (_: ReaderException) { return } finally { reader.reset() }
+        val code = Code.parse(text)
+        if (code == null && Code.newer(text) && !over && SystemClock.elapsedRealtime() - told > 6000) { told = SystemClock.elapsedRealtime(); Link.newerCode() }
         if (code != null && !over) { over = true; post { found(code) } }
     }
     private fun failed() { if (!over) post { trouble() } }

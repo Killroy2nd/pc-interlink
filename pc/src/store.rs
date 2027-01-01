@@ -109,6 +109,8 @@ pub struct State {
     pub log: Vec<Line>,
     /// the desktop's word for "this was allowed already"
     pub desk_token: Option<String>,
+    /// switched off altogether by a person: no line, no search, no open port, also after a restart
+    pub off: bool,
     /// the phone app this PC can hand on
     pub phone_app: Option<PhoneApp>,
     /// how bright the screen was before "dim for the night"

@@ -8,7 +8,7 @@ from near import NearPage
 from client import Client
 from look import APP, Code, Icon, Picture, Rope, Switch
 from suite import Status
-import release
+import panel, release
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 PAGES = ('home', 'files', 'messages', 'remote', 'connection', 'settings')
@@ -81,6 +81,17 @@ DARK = {'no_monitor': 'No screen here lets its brightness be set from a program.
 def is_phone(p): return p.get('kind') not in ('pc', 'deck')
 
 
+def autostart(file=True):
+    """The entry that starts the background program when this person logs in; False: the program it would start."""
+    if file: return os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.join(HOME, '.config'), 'autostart', APP['id'] + '.desktop')
+    return next((p for p in (os.path.join(HERE, 'pcinterlinkd'),) if os.path.exists(p)), None)
+def set_autostart(on):
+    f = autostart()
+    if not on: return os.path.exists(f) and os.remove(f)
+    prog = autostart(False).translate({ord(c): '\\' + c for c in '"`$\\'}).replace('%', '%%').replace('\\', '\\\\')  # the rules for Exec
+    os.makedirs(os.path.dirname(f), exist_ok=True); open(f, 'w').write(f'[Desktop Entry]\nType=Application\nName={APP["name"]}\nComment=Keeps the line to your devices, without a window\nExec="{prog}"\nIcon={APP["id"]}\nNoDisplay=true\n')
+
+
 class Window(NearPage, Gtk.ApplicationWindow):
     def __init__(self, app, client, prefs, prefs_file):
         super().__init__(application=app, title=APP['name'], default_width=1120, default_height=800, width_request=980, height_request=640)
@@ -91,14 +102,14 @@ class Window(NearPage, Gtk.ApplicationWindow):
         self.hover, self.late = None, False  # while something is dragged over the window: the zones, and whether the page has to be drawn afterwards
         self.inbox, self.talk, self.talks, self.drafts, self.going, self.end_at = 'texts', None, {}, {}, [], None  # text messages: only in here, never in a file
         self.up, self.gave = {'st': '', 'words': '', 'part': None, 'stop': False}, {}  # a newer version of this program; phone apps handed on
-        self.gift = None; self.status = Status(); GLib.timeout_add(1000, self._second)
+        self.ill = self.gift = None; self.status = Status(); GLib.timeout_add(1000, self._second)
         self.over = css(Gtk.Overlay(), 'pcc'); self.base = Gtk.Overlay(); self.over.set_child(self.base); self.set_child(self.over)
         self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, hexpand=True, vexpand=True)
         self.rail = col(c='rail', gap=4); self.rail.set_size_request(212, -1)
         self.base.set_child(box(self.rail, self.scroll, gap=0))
         self.layers = {}
         keys = Gtk.EventControllerKey(); keys.connect('key-pressed', self._key); self.add_controller(keys)
-        self._drops(); self.draw()
+        self.gnome = panel.can(); self._drops(); self.draw()
         if place.GAME: self.fullscreen()
         elif place.DECK: self.maximize()
 
@@ -148,6 +159,7 @@ class Window(NearPage, Gtk.ApplicationWindow):
     def _second(self):
         if self.c.closed: return False
         if self.s and self.s['remote']['power']: self.c.refresh()
+        if not self.s and self.c.trouble() != self.ill: self.draw(True)
         if self.hover is not None and not self.files_in.get_current_drop(): self._gone()  # should never happen
         if self.prefs['look'] and time.time() - self.prefs['looked'] > 86400 and self.s: self.look_up(False)
         self.status.tick(self.s, self.moving); return True
@@ -178,7 +190,8 @@ class Window(NearPage, Gtk.ApplicationWindow):
         at = self.scroll.get_vadjustment().get_value(); same = getattr(self, 'drawn', None) == self.page; self.drawn = self.page
         focus = self._focus_name(); at_ = (lambda w: w.get_position() if isinstance(w, Gtk.Entry) else None)(focus and self.find(focus))
         self._rail()
-        body = getattr(self, 'page_' + self.page)() if self.s else self.waiting(); css(body, 'page'); self.scroll.set_child(body)
+        off = self.s and not self.s.get('on', True) and self.page not in ('files', 'settings')
+        body = self.waiting() if not self.s else self.switched_off() if off else getattr(self, 'page_' + self.page)(); css(body, 'page'); self.scroll.set_child(body)
         GLib.idle_add(lambda: self.scroll.get_vadjustment().set_value(at if same else 0) and False)
         self._layer('pair', self.pair_page() if self.pairing and self.s else None)
         self._layer('sheet', self._dim(self.sheet_page()) if self.sheet and self.s else None)
@@ -254,7 +267,11 @@ class Window(NearPage, Gtk.ApplicationWindow):
             b = self.button('', 'go-line', lambda: self.go('connection'), c='state'); r = self.rope('rail', 30); r.k = .7
             b.set_child(col(r, text(p['name'] + pct, 'b small', cut=True), text(self.state_word(p), 'soft small'), gap=4)); self.rail.append(b)
 
-    def waiting(self): return col(box(y=True), center(text('One moment …', 'cond l soft')), box(y=True))
+    def waiting(self):
+        self.ill = self.c.trouble()
+        if not self.ill: return col(box(y=True), center(text('One moment …', 'cond l soft')), box(y=True))
+        what, helps, words = self.ill
+        return col(box(y=True), center(text(what, 'cond l', center=True)), center(text(helps, 's soft', center=True)), center(text(words, 'small soft', center=True)) if words else None, center(self.button('Try again', 'once-more', lambda: (self.c.once_more(), self.draw(True)), c='go tall')), box(y=True), gap=20)
 
     # ---- words ----
 
@@ -356,6 +373,9 @@ class Window(NearPage, Gtk.ApplicationWindow):
         c = self.button('Another PC or Steam Deck', 'add-near', self.near, icon='taut', c='line tall')
         return col(box(y=True), center(text('Your phone is not here yet', 'cond xl', center=True)), center(text('Point its camera at a code on this screen. It takes about a minute and needs no account.', 's soft', center=True, width=46)), center(box(b, c)), box(y=True), gap=20)
 
+    def switched_off(self):
+        return col(box(y=True), center(text(f'{APP["name"]} is switched off', 'cond xl', center=True)), center(text('No line, no search, nothing open to the network. It stays so, also after a restart, until you switch it on.', 's soft', center=True, width=46)),
+                   center(self.button('Switch on', 'switch-on', lambda: self.c.do('switch', on=True), c='go tall')), box(y=True), gap=20)
     def page_home(self):
         p = self.peer()
         if not p: return self.no_device()
@@ -703,13 +723,24 @@ class Window(NearPage, Gtk.ApplicationWindow):
         c = col(t('Show on this PC'), list_(*[self.switch(d['texts_on'], 'texts-' + d['fp'][:8], lambda on, d=d: (self._forget_texts(d['fp']), self.c.do('texts', peer=d['fp'], on=on)), 'Text messages from ' + d['name']) for d in self.peers() if is_phone(d)], *[self.switch(d['notes_on'], 'notes-' + d['fp'][:8], lambda on, d=d: self.c.do('notes', peer=d['fp'], on=on), 'Notifications from ' + d['name']) for d in self.peers() if is_phone(d)], c='card list')) if any(map(is_phone, self.peers())) else None
         if place.GAME: stay = self._pad(text('In game mode the line lasts as long as this window. It may stay open behind a game.', 'soft'), 12)
         else: stay = self.switch(self.prefs['stay'], 'stay', lambda on: (self.pref('stay', on), on and place.FLATPAK and self._background()), 'Stay connected when this window is closed', 'Otherwise the line ends with the window')
-        f = col(t('This PC'), list_(stay, c='card list'))
+        power = self.switch(self.s.get('on', True), 'switch', lambda on: self.c.do('switch', on=on), APP['name'], 'Off closes every line and stays off after a restart')
+        auto = None if place.FLATPAK or not autostart(False) else self.switch(os.path.exists(autostart()), 'autostart', self._autostart, 'Start with the computer', 'The line comes up after you log in, without this window')
+        bar = self.switch(panel.here(), 'panel', self._panel, 'Button in the top right menu', 'On and off beside Wi-Fi and Bluetooth. GNOME shows it after you log out and in once') if not place.FLATPAK and (panel.here() or self.gnome) else None
+        f = col(t('This PC'), list_(*[x for x in (power, stay, auto, bar) if x], c='card list'))
         d = col(t(f'Stay connected to {p["name"]}'), self.keep_cards(p)) if p else None
         g = text(f'{APP["name"]} {APP["version"]}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')
         h = self.button('First steps', 'first-steps', lambda: self.set(sheet=('steps', None)), c='line')
         up = col(t('Updates'), self.up_card(), *self.app_cards())
         l, r = col(a, b, e, gap=18), col(up, c, f, d, h, g, gap=18); self._top(l); self._top(r)
         return col(text('Settings', 'cond h1'), box(l, r, gap=22, even=True), gap=18)
+    def _autostart(self, on):
+        try: set_autostart(on)
+        except OSError as e: self.say(f'That did not work: {e.strerror}')
+        self.draw(True)
+    def _panel(self, on):
+        try: panel.install() if on else panel.remove(); on and self.say('Log out and in once, then it is there')
+        except OSError as e: self.say(f'That did not work: {e.strerror}')
+        self.draw(True)
     def _background(self):
         """Tells the desktop that this goes on without a window; it may ask, or say no."""
         c = self.get_application().get_dbus_connection(); t = f'pcinterlink{uuid.uuid4().hex[:8]}'
@@ -889,12 +920,18 @@ class App(Adw.Application):
         self.socket = socket or place.socket(APP['id'])
         self.program, self.extra, self.win = program, extra, None
         self.add_main_option('update-failed', 0, GLib.OptionFlags.HIDDEN, GLib.OptionArg.NONE, '', None)
+        self.add_main_option('pick', 0, 0, GLib.OptionArg.STRING, 'Ask which files to send to this device', 'ID')
         self.add_main_option('open', 0, 0, GLib.OptionArg.STRING, 'Show this page: ' + ', '.join(PAGES), 'PAGE')
     def do_command_line(self, line):
         v = line.get_options_dict().lookup_value('open', None); self.do_activate()
         if line.get_options_dict().contains('update-failed'): self.win._up(st='no', words='The new version did not come up on this PC. The old one is back.')
         if v: self.show_page(v.get_string())
+        if v := line.get_options_dict().lookup_value('pick', None): self.pick_for(v.get_string())
         return 0
+    def pick_for(self, fp, tries=100):
+        """From the button in the panel. The person still chooses the files and presses Open."""
+        if not self.win.s: return tries and GLib.timeout_add(100, lambda: self.pick_for(fp, tries - 1) and False)
+        if any(p['fp'] == fp for p in self.win.peers()): self.show_page('files'); self.win.set(pick=fp); self.win.choose()
     def show_page(self, page):
         """Only shows. Never starts, sends or confirms anything, and leaves an open question open."""
         if not self.win.pairing: self.win.go(page if re.fullmatch('[a-z0-9-]{1,24}', page) and page in PAGES else 'home')
