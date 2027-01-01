@@ -14,6 +14,8 @@ No account, no server, no advertising, no counting.
 
 The devices, files and messages in the pictures are invented.
 
+**New here? [The first ten minutes](docs/first-ten-minutes.md)**, step by step: from the app on your phone to files, notifications, the remote and text messages.
+
 ## Why it exists
 
 To have more choice among the programs that link a phone and a PC, with files, connection and remote laid out the way its author, Killroy2nd, wanted them. It is open so that others can build on it: another client, another system, another look. How to do that stands in [docs/build-on-it.md](docs/build-on-it.md), and the way the two ends talk in [docs/protocol.md](docs/protocol.md).
@@ -70,7 +72,7 @@ Useful, if present: `wpctl` (WirePlumber) for the volume, and [`ddcutil`](https:
 
 ### 3. Join them
 
-Open PC Interlink on the PC and follow it. If you did step 1 first, it offers the app to your phone as a QR code. You can also copy the APK over by cable. Android warns about apps from outside a store; for notifications it may also want *App info → three dots → Allow restricted settings*.
+Open PC Interlink on the PC and follow it, or take [the first ten minutes](docs/first-ten-minutes.md) beside it. If you did step 1 first, it offers the app to your phone as a QR code. You can also copy the APK over by cable. Android warns about apps from outside a store; for notifications it may also want *App info → three dots → Allow restricted settings*.
 
 If your PC has a firewall, it must let in TCP port 47110 from your home network, and UDP port 5353 (mDNS) for finding each other. Handing over the app by QR code uses a random TCP port while that page is open.
 
@@ -85,6 +87,7 @@ If your PC has a firewall, it must let in TCP port 47110 from your home network,
 |---|---|---|
 | Network, network state, multicast | the line to the PC, noticing the Wi-Fi, finding the PC in it | given at installation |
 | Foreground service, wake lock | keeping the line while the screen is off | given at installation |
+| Start after a restart | the line comes back if it was on and its time is not over; otherwise nothing is started | given at installation |
 | No battery saving for this app | otherwise Android cuts the line in sleep | asked, you can say no |
 | Showing notifications | files that arrived, ringing | asked |
 | Camera | reading the QR code on the PC's screen | asked when you scan; the phone's own camera app works too |

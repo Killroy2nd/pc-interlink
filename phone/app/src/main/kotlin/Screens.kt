@@ -233,11 +233,11 @@ private fun LazyListScope.messages(p: Peer) {
     val allowed = Notes.allowed(Link.app); val on = allowed && Link.pref("notes", false)
     item { Soft("What may your devices show from this phone?") }
     item { TextSwitches(p) }
-    item { val c = LocalContext.current; Card(gap = 0.dp) { SwitchRow("Notifications", if (on) "Only from the apps below" else "Your phone asks for permission first", on) { v -> Link.keep("notes", v); if (v && !Notes.allowed(c)) Notes.ask(c) else if (v) Link.state().peers.forEach { Notes.it?.sendAll(it.fp) } } } }
+    item { val c = LocalContext.current; Card(gap = 0.dp) { SwitchRow("Notifications", if (on) "Only from the apps below" else "Your phone asks for permission first", on) { v -> Link.keep("notes", v); Notes.set(); if (v && !Notes.allowed(c)) Notes.ask(c) } } }
     if (on && Link.hub?.wantsNotes(p.fp) != true) item { Soft("Now turn them on in ${p.name} too: Messages, Show notifications.") }
     if (on) { item { H("Apps") }
         if (seen.isEmpty()) item { Soft("Apps show up here with their first notification.") }
-        else item { Card(gap = 0.dp) { seen.map { it to Notes.label(Link.app, it) }.sortedBy { it.second.lowercase() }.forEachIndexed { i, (k, l) -> if (i > 0) Line(); SwitchRow(l, null, k !in quiet) { v -> Link.keep("quiet", if (v) quiet - k else quiet + k) } } } } }
+        else item { Card(gap = 0.dp) { seen.map { it to Notes.label(Link.app, it) }.sortedBy { it.second.lowercase() }.forEachIndexed { i, (k, l) -> if (i > 0) Line(); SwitchRow(l, null, k !in quiet) { v -> Link.keep("quiet", if (v) quiet - k else quiet + k); Notes.set() } } } } }
     if (!on || Texts.there() && !Texts.on()) item { val c = LocalContext.current; Card { T("My phone blocks a switch", bold = true); Soft("For apps from outside a store, Android wants one more step: open App info, tap the three dots at the top, then “Allow restricted settings”. After that the switch works.")
         Btn("Open App info", Modifier.fillMaxWidth()) { c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName))) } } }
 }

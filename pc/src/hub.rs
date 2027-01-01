@@ -222,6 +222,11 @@ impl Hub {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&cfg.dir)?;
         let me = Identity::load(&cfg.dir)?;
         let mut store = Store::open(&cfg.dir)?;
+        // an hour that ran out meanwhile is over, before anybody is called
+        let over = |p: &Peer| p.line && p.until.is_some_and(|u| u <= now());
+        if store.st.peers.iter().any(over) {
+            store.change(|s| s.peers.iter_mut().filter(|p| over(p)).for_each(|p| (p.line, p.until) = (false, None)));
+        }
         if store.st.name.is_empty() {
             let (n, k) = (names::device(&cfg.name, "My PC"), cfg.kind.clone());
             store.change(|s| (s.name, s.kind) = (n, k));
@@ -371,8 +376,9 @@ impl Hub {
         *rt.why.lock().unwrap() = Some(why.clone());
         {
             let mut x = rt.extras.lock().unwrap();
-            // text messages are only here while the phone is
+            // text messages and notifications are only here while the phone is; it sends them again
             (x.battery, x.texts) = (None, None);
+            x.notes.clear();
         }
         if self.wanted(p).is_some() {
             self.change(|s| s.log(&p.hex(), why.word()));

@@ -53,6 +53,8 @@ class Hub(val cfg: Config, val me: Identity, private val onEvent: (JsonObject) -
 
     init {
         if (state.name.isEmpty()) change { it.copy(name = Names.device(cfg.name, "My phone"), kind = cfg.kind) }
+        // an hour that ran out meanwhile is over, before anybody is called
+        change { s -> s.copy(peers = s.peers.map { if (it.line && it.until != null && it.until <= now()) it.copy(line = false, until = null) else it }) }
         for (i in state.ins) {
             val p = i.placing?.let { try { cfg.shelf.placed(i.part, it, i.size) } catch (_: IOException) { null } }
             if (p != null) placed(i, p) else if (i.at + OLD < now()) { cfg.shelf.drop(i.part); change { it.without(i) } }

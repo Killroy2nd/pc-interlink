@@ -68,7 +68,7 @@ fun Hub.rename(p: String, name: String, pic: String = "") {
 
 fun Hub.setKeep(p: String, mode: String) {
     if (mode !in MODES) return
-    change { s -> s.edit(p) { it.copy(keep = mode, keepAt = now(), until = if (mode == "hour") now() + HOUR else null) } }
+    change { s -> s.edit(p) { it.copy(keep = mode, keepAt = maxOf(now(), it.keepAt + 1) /* newer than the last one in any case: the other side only takes what is newer */, until = if (mode == "hour") now() + HOUR else null) } }
     state.peer(p)?.let { say(p, keepWords(it)) }
     event("peer", "peer" to p, "v" to version(p))
 }

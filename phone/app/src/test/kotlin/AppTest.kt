@@ -4,6 +4,7 @@ package io.github.killroy2nd.pcinterlink.app
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.google.zxing.*
@@ -97,6 +98,53 @@ class AppTest {
         repeat(25) { pc.say(me, msg("text_send", "ref" to "m$it", "id" to "7", "text" to "again")) }; until("held back") { heard("text_sent").count { it.text("why") == "many" } == 6 }
         PretendSms.add("8", "PARCELS", 1, "It is at the door", 9000); r.activity.contentResolver.notifyChange(android.net.Uri.parse("content://sms"), null); settle(); ShadowLooper.idleMainLooper(500, java.util.concurrent.TimeUnit.MILLISECONDS); until("new one") { heard("texts").last()["list"]!!.jsonArray[0].jsonObject.text("last") == "It is at the door" }
         tap("Text messages"); until("off again") { heard("texts").last().text("state") == "off" }; want(false); settle(); Link.word = null; tap("Home")
+        // ---- every switch there is: does it do what it says, and is it still so after a restart?
+        fun hello(notes: Boolean, texts: Boolean) = pc.say(me, JsonObject(msg("hello", "name" to "Workbench", "kind" to "pc") + ("want" to JsonObject(mapOf("notes" to json(notes), "texts" to json(texts))))))
+        fun restart() { val old = Link.hub!!; old.close(); Link.start(r.activity.application); until("started anew") { Link.hub !== old } ; Link.touch(); settle() }
+        fun disk(k: String) = File(r.activity.applicationInfo.dataDir, "shared_prefs/look.xml").readText().let { x -> Regex("<(\\w+) name=\"$k\"(?: value=\"(\\w+)\" />|>(.*?)</\\1>)", RegexOption.DOT_MATCHES_ALL).find(x)?.let { it.groupValues[2] + it.groupValues[3].replace(Regex("\\s|</?string>"), "") } }
+        fun switches(): Map<String, Boolean> { val o = LinkedHashMap<String, Boolean>()
+            for (page in listOf("Home", "Files", "Messages", "Settings")) { tap(page); for (i in 0..40) { try { top(i) } catch (e: IllegalArgumentException) { break }
+                r.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ToggleableState)).fetchSemanticsNodes(false).forEach { n -> o[r.onAllNodes(hasText("", true) and hasAnyAncestor(SemanticsMatcher("this one") { it.id == n.id }) or SemanticsMatcher("itself") { it.id == n.id }, false).fetchSemanticsNodes(false).firstNotNullOf { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.first()?.text }] = n.config[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] == androidx.compose.ui.state.ToggleableState.On } } }
+            return o }
+        android.provider.Settings.Secure.putString(r.activity.contentResolver, "enabled_notification_listeners", r.activity.packageName + "/Notes")
+        val notes = org.robolectric.Robolectric.buildService(Notes::class.java).create().get(); notes.onListenerConnected()
+        fun post(app: String, id: Int, title: String) { Shadows.shadowOf(notes).addActiveNotification(@Suppress("DEPRECATION") android.service.notification.StatusBarNotification(app, app, id, null, 10_001, 1, 0, android.app.Notification.Builder(r.activity, "line").setSmallIcon(android.R.drawable.ic_menu_add).setContentTitle(title).setContentText("Hello").build(), android.os.Process.myUserHandle(), System.currentTimeMillis())); notes.onNotificationPosted(notes.activeNotifications.first { it.id == id }) }
+        fun got() = heard("note").map { it.text("title") }
+        fun seen_() = LinkedHashMap<String, String>().also { m -> events.mapNotNull { it["msg"] as? JsonObject }.forEach { x -> if (x.text("t") == "note") m[x.text("id")] = x.text("title") else if (x.text("t") == "note_gone") m.remove(x.text("id")) } }.values.toList()
+        hello(true, true); settle(); events.clear(); Link.word = null
+        post("org.example.post", 1, "Card one"); settle(); assertTrue("sent although switched off", got().isEmpty())
+        tap("Messages"); scroll("Notifications"); tap("Notifications"); until("what is there") { seen_() == listOf("Card one") }; until("Apps"); scroll("Post"); shot("30-notifications-on")
+        post("org.example.chat", 2, "Chat two"); until("a new one") { seen_().size == 2 }; assertFalse(heard("note").last().yes("old")); scroll("Chat")
+        tap("Chat"); until("one app turned off: taken back") { seen_() == listOf("Card one") }; post("org.example.chat", 3, "Chat three"); settle(); assertEquals(listOf("Card one"), seen_())
+        restart(); until("line") { Link.isOn(it_) && pc.isOn(me) }; events.clear(); hello(true, true); until("again after the break") { seen_() == listOf("Card one") }; assertTrue("would pop up again", heard("note").all { it.yes("old") })
+        assertEquals("org.example.chat", disk("quiet")); tap("Messages"); scroll("Chat"); tap("Chat"); until("turned on again") { seen_().toSet() == setOf("Card one", "Chat two", "Chat three") }
+        tap("Chat"); scroll("Notifications"); tap("Notifications"); until("all taken back") { seen_().isEmpty() }; post("org.example.post", 4, "Card four"); settle(); assertTrue(seen_().isEmpty()); tap("Notifications"); until("on") { "Card four" in seen_() }
+        // all of them, whatever they are called
+        val all = switches(); println("SWITCHES $all"); assertEquals("a new switch: add what it promises to this test", setOf("Text messages", "Notifications", "Post", "Chat", "Tell me when a file arrives"), all.keys)
+        tap("Messages"); tap("Text messages"); until("With names from my contacts"); val before_ = Link.pref("names", false); tap("With names from my contacts"); until("flipped") { Link.pref("names", false) != before_ }
+        for ((k, v) in all) if (k != "Text messages") { tap(if (k.startsWith("Tell")) "Settings" else "Messages"); scroll(k); tap(k); if (k == "Notifications") { assertEquals("$v", disk("notes").let { "${it != "true"}" }); tap(k) } }
+        tap("Settings"); scroll("Like the phone"); tap("Light"); tap("Connection".let { "Workbench" }.let { "Remote" }); until("Touchpad"); tap("Workbench"); until("Always"); for (k in listOf("For one hour", "Until I leave home", "For one hour", "Always")) { scroll(k); tap(k) }; until("the last choice, on both") { pc.state.peers[0].keep == "always" && Link.state().peers[0].keep == "always" }
+        val now_ = switches(); val disk_ = listOf("texts", "names", "notes", "quiet", "tell", "theme").associateWith(::disk); println("DISK $disk_")
+        restart(); until("line") { Link.isOn(it_) }; assertEquals(now_, switches()); assertEquals("always", Link.state().peers[0].keep)
+        assertEquals(mapOf("texts" to "true", "names" to "${!before_}", "notes" to "true", "tell" to "false", "theme" to "light"), disk_ - "quiet"); assertTrue(all.keys.filter { it != "Notifications" }.all { all[it] != now_[it] })
+        tap("Home"); settle(1500); val px = r.activity.window.decorView.let { v -> Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }.getPixel(8, v.height / 2) }; assertTrue("light after a restart", android.graphics.Color.red(px) > 200)
+        // no word about files while that is off
+        Link.word = null; pc.send(me, File(dir, "quiet.txt").apply { writeText("x") }.path); until("arrived") { Link.state().past.any { it.name == "quiet.txt" && it.ok } }; settle(); assertNull(Link.word)
+        tap("Settings"); scroll("Tell me when a file arrives"); tap("Tell me when a file arrives"); pc.send(me, File(dir, "loud.txt").apply { writeText("x") }.path); until("loud.txt went to"); Link.word = null
+        // the phone is restarted: a line that was on comes back, one that was off stays off
+        val sys = Shadows.shadowOf(r.activity.application); val boot = Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(r.activity.packageName); assertEquals(1, r.activity.packageManager.queryBroadcastReceivers(boot, 0).size)
+        sys.clearStartedServices(); restart(); Boot().onReceive(r.activity.application, boot); settle(); assertEquals(LineService::class.java.name, sys.nextStartedService?.component?.className); until("line") { Link.isOn(it_) }
+        Link.order { it.setLine(it_, false) }; until("off") { !Link.isOn(it_) }; sys.clearStartedServices(); restart(); Boot().onReceive(r.activity.application, boot); settle(1500); assertNull(sys.nextStartedService); assertFalse(Link.isOn(it_)); assertFalse(Link.state().peers[0].line)
+        // "for one hour": still running comes back, over stays over
+        for (over in listOf(false, true)) {
+            var through = false; Link.order { it.setLine(it_, true); it.setKeep(it_, "hour"); through = true }; until("an hour") { through && Link.isOn(it_) && Link.state().peers[0].until != null }
+            if (over) Link.hub!!.change { s -> s.copy(peers = s.peers.map { it.copy(until = now() - 1) }) }
+            sys.clearStartedServices(); restart(); Boot().onReceive(r.activity.application, boot); settle(1500)
+            assertEquals("over: $over", !over, sys.nextStartedService != null); assertEquals(!over, Link.state().peers[0].line)
+            if (over) assertFalse(Link.isOn(it_)) else until("line") { Link.isOn(it_) }
+        }
+        Link.order { it.setKeep(it_, "always") }
+        Link.order { it.setLine(it_, true) }; until("on again") { Link.isOn(it_) && pc.isOn(me) }; Link.keep("theme", "dark"); Link.keep("texts", false); Link.keep("notes", false); notes.onListenerDisconnected(); hello(false, false); tap("Home"); events.clear()
         // ---- the remote
         fun may(c: Boolean, p: Boolean) = pc.say(me, JsonObject(msg("hello", "name" to "Workbench", "kind" to "pc") + ("may" to msg("x", "control" to c, "power" to p))))
         fun told_(t: String) = events.mapNotNull { it["msg"] as? JsonObject }.filter { it.text("t") == t }

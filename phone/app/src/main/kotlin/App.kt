@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -40,6 +41,17 @@ import java.util.concurrent.Executors
 import javax.security.auth.x500.X500Principal
 
 class App : Application() { override fun onCreate() { super.onCreate(); Link.start(this) } }
+
+/** The phone was restarted, or this app was renewed: a line that was on comes back. The work is done by [Link.start]; this only
+ *  keeps Android waiting until it is through. Lines that were turned off stay off, and without one nothing is started. */
+class Boot : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action != Intent.ACTION_BOOT_COMPLETED && i.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val open: PendingResult? = goAsync(); var left = 80
+        fun look() { if (Link.hub != null || Link.broken || --left < 0) open?.finish() else Link.onMainLater(100, ::look) }
+        look()
+    }
+}
 
 /** The key lives in the phone's key store and cannot be read out, not even by this app. */
 private fun fromKeyStore(): Identity {
@@ -91,7 +103,7 @@ object Link {
                 val name = Settings.Global.getString(c.contentResolver, "device_name") ?: Build.MODEL
                 val h = Hub(Config(c.filesDir.resolve("line"), shelf, name, clock = SystemClock::elapsedRealtime, socket = { socket() }), identity()) { e -> main.post { heard(e) } }
                 shelf.tidy(h.state.outs)
-                main.post { hub = h; h.attentive = screenOn; if (h.state.peers.isNotEmpty()) LineService.wanted(c) }
+                main.post { hub = h; h.attentive = screenOn; if (h.state.peers.any { it.line }) LineService.wanted(c) }
             } catch (e: Exception) { android.util.Log.e("PCInterlink", "cannot start", e); main.post { broken = true } }
         }
     }
@@ -107,6 +119,7 @@ object Link {
     /** For what may take long. */
     fun aside(f: () -> Unit) = wide.execute(f)
     fun onMain(f: () -> Unit) = main.post(f)
+    fun onMainLater(ms: Long, f: () -> Unit) { main.postDelayed(f, ms) }
     fun say(text: String, button: String? = null, press: () -> Unit = {}) = main.post { word = Word(text, button, press) }
 
     fun seen(on: Boolean) { screenOn = on; hub?.attentive = on; LineService.search() }

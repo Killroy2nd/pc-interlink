@@ -499,6 +499,40 @@ def turned_off_by_a_person():
 
 
 @test
+def every_choice_survives():
+    """Everything that can be chosen, one after the other, then both programs are stopped, once politely and once not."""
+    a, b = duo(); d = a.dir + '/elsewhere'; os.mkdir(d)
+    # quickly one after the other: the last one counts on both sides
+    for x, y in ((a, b), (b, a)):
+        for m in ('hour', 'home', 'always', 'hour', 'always'): x.ask('keep', peer=y.fp_, mode=m)
+        time.sleep(.5); assert x.peer(y)['keep'] == y.peer(x)['keep'] == 'always', (x.name, x.peer(y)['keep'], y.peer(x)['keep'])
+        x.ask('keep', peer=y.fp_, mode='home'); time.sleep(.3); assert y.peer(x)['keep'] == 'home'
+    a.ask('folder', peer=b.fp_, path=d); a.ask('keep', peer=b.fp_, mode='always'); a.ask('rename', peer=b.fp_, name='Trail phone', pic='phone'); a.ask('rename', name='Attic', pic='tower')
+    for w in ('texts', 'notes'): a.ask(w, peer=b.fp_, on=True)
+    for w in ('control', 'power'): a.ask('allow', peer=b.fp_, what=w, on=True)
+    look = lambda: ({k: a.peer(b)[k] for k in ('folder', 'keep', 'name', 'pic', 'line', 'notes_on', 'texts_on', 'may_control', 'may_power')}, a.status()['me']['name'], b.peer(a)['keep'], b.peer(a)['line'], b.peer(a)['name'], b.status()['me']['name'])
+    wait('names on both', lambda: b.peer(a)['name'] == 'Attic' and b.status()['me']['name'] == 'Trail phone'); before = look(); assert before[0]['folder'] == d and all(before[0].values()), before
+    for end in ('stop', 'kill'):
+        for x in (a, b): getattr(x, end)()
+        for x in (a, b): x.start()
+        wait('line', lambda: a.on(b) and b.on(a)); assert look() == before, (end, before, look())
+    for w in ('texts', 'notes'): a.ask(w, peer=b.fp_, on=False)
+    for w in ('control', 'power'): a.ask('allow', peer=b.fp_, what=w, on=False)
+    b.ask('line', peer=a.fp_, on=False); wait('off', lambda: not a.on(b)); before = look(); assert not any(before[0][k] for k in ('texts_on', 'notes_on', 'may_control', 'may_power')) and before[3] is False
+    for x in (a, b): x.kill()
+    for x in (a, b): x.start()
+    time.sleep(2); assert look() == before and not a.on(b), (before, look())
+
+
+@test
+def notes_end_with_the_line():
+    """What was cleared on the phone while it was away must not stay here."""
+    a, b = duo(); say = lambda **m: b.ask('say', peer=a.fp_, msg=m); n = lambda: [x['id'] for x in a.peer(b)['notes']]
+    a.ask('notes', peer=b.fp_, on=True); say(t='note', id='1', app='Post', title='x', text='y', answer=False); say(t='note', id='2', app='Post', title='x', text='y', answer=False); wait('both', lambda: n() == ['2', '1'])
+    b.stop(); wait('gone with it', lambda: n() == [], 5); b.start(); wait('line', lambda: a.on(b) and b.on(a)); say(t='note', id='2', app='Post', title='x', text='y', answer=False); wait('only what is there', lambda: n() == ['2'])
+
+
+@test
 def names_and_hours():
     a, b = duo()
     for d, o in ((a, b), (b, a)):
@@ -515,6 +549,12 @@ def names_and_hours():
     for d in (a, b): d.start()
     wait('line', lambda: a.on(b) and b.on(a)); wait('off after the hour', lambda: not a.on(b) and not b.on(a) and b.peer(a)['why'] == 'off_there', 9); time.sleep(1.5); assert not a.on(b)
     a.ask('line', peer=b.fp_, on=True); wait('another hour', lambda: a.on(b) and b.on(a))
+    # the hour ran out while one was turned off: it stays over, not even a moment of a line
+    for d, o in ((a, b), (b, a)):
+        d.stop(); f = d.dir + '/data/state.json'; s = json.load(open(f)); s['peers'][0]['until'] = int(time.time()) - 1; json.dump(s, open(f, 'w')); d.start()
+        end = time.time() + 3
+        while time.time() < end: assert not d.on(o) and not d.peer(o)['line'], d.name + ' came back although the hour was over'
+        d.ask('line', peer=o.fp_, on=True); o.ask('line', peer=d.fp_, on=True); wait('turned on by hand', lambda: d.on(o) and o.on(d))
 
 
 @test

@@ -1,0 +1,156 @@
+[
+ {
+  "title": "Put the app on your phone",
+  "do": [
+   [
+    "pc",
+    "Press “Add your phone”, then “The app is not on my phone yet”. A code appears."
+   ],
+   [
+    "phone",
+    "Point the phone’s own camera at the code and open the link."
+   ],
+   [
+    "android",
+    "Your browser says it may not install apps from unknown sources. Open the settings it offers, allow it there and go back. Then press *Install* and *Open*."
+   ],
+   [
+    "pc",
+    "Press “Go on”."
+   ]
+  ],
+  "then": "The download is about 20 MB and takes seconds in a good Wi-Fi. Then PC Interlink opens on the phone.",
+  "ifnot": "Both must be in the same Wi-Fi, and many guest networks keep devices apart. A cable works too: copy the file PC-Interlink-debug.apk to the phone and tap it there."
+ },
+ {
+  "title": "Link the two",
+  "do": [
+   [
+    "phone",
+    "Press “Add a PC”. Android asks for the camera: allow it. Point the phone at the code on the PC."
+   ],
+   [
+    "both",
+    "Three words appear on both screens. If they are the same, press “Yes, the same” on both."
+   ],
+   [
+    "both",
+    "Give them names and press “Done, connect them”. Android then asks whether the app may send notifications: allow it, or you will not hear when a file arrives."
+   ]
+  ],
+  "then": "The words are there in a moment, and a few seconds after the last button both say “Connected”.",
+  "ifnot": "Different words: press “No, start over”. If nothing happens, check the Wi-Fi on both and take the new code on the PC. A firewall on the PC must let in TCP port 47110."
+ },
+ {
+  "title": "Let the phone keep the line",
+  "do": [
+   [
+    "phone",
+    "On “Home”, press “Let it stay awake”. Android asks once: press *Allow*."
+   ]
+  ],
+  "then": "The card disappears. The line now stays on while the screen is off.",
+  "ifnot": "If the line still drops while the phone lies still: some makers have a battery setting of their own for each app. Look for it under Android’s App info, Battery."
+ },
+ {
+  "title": "A file from the phone to the PC",
+  "do": [
+   [
+    "phone",
+    "On “Home”, press “Send a file” and pick one. Or use *Share* in any other app and pick PC Interlink."
+   ]
+  ],
+  "then": "It starts at once. The PC says where it went, and “Show in folder” takes you there.",
+  "ifnot": "If it says it is waiting: it goes by itself as soon as both are connected. On the phone, tap the big picture on “Home” to see what is in the way."
+ },
+ {
+  "title": "A file from the PC to the phone",
+  "do": [
+   [
+    "pc",
+    "On “Home”, press “Choose files”, or drop files onto that field."
+   ]
+  ],
+  "then": "It starts at once. The phone says where it went: Download, in a folder with the name of your PC.",
+  "ifnot": "“Files” lists everything sent and received, and what went wrong."
+ },
+ {
+  "title": "See the phone’s notifications on the PC",
+  "do": [
+   [
+    "phone",
+    "On “Messages”, turn on “Notifications”. Android’s own list opens: turn on PC Interlink there."
+   ],
+   [
+    "android",
+    "If that switch is grey or Android speaks of a restricted setting: go back to PC Interlink, press “Open App info”, tap the three dots at the top and then *Allow restricted settings*. Then turn on “Notifications” once more."
+   ],
+   [
+    "pc",
+    "On “Messages”, choose “Notifications” and press “Turn on”."
+   ]
+  ],
+  "then": "What is on the phone now shows up at once; new ones also pop up on the PC.",
+  "ifnot": "Both switches are needed. Single apps can be turned off on the phone, below “Apps”. Android hides some notifications, such as codes, from apps like this one."
+ },
+ {
+  "title": "Use the phone as a remote",
+  "do": [
+   [
+    "pc",
+    "On “Remote”, turn on the first switch: the phone may control this PC. Your system asks about remote control: turn on *Allow Remote Interaction*, tick *Remember This Selection* and press *Share*."
+   ],
+   [
+    "phone",
+    "On “Remote”, slide over the “Touchpad”. “Keys” types, “Media” plays and pauses. “Power” needs the second switch on the PC."
+   ]
+  ],
+  "then": "The pointer follows at once.",
+  "ifnot": "If you answered no by mistake: press “Ask again” on the PC. Music and videos work without that question."
+ },
+ {
+  "title": "Dim the PC’s screen",
+  "do": [
+   [
+    "phone",
+    "On “Remote”, choose “Media” and scroll down: the slider with the sun, and “Dim for the night”."
+   ],
+   [
+    "pc",
+    "The same is on “Remote”."
+   ]
+  ],
+  "then": "The screen follows within a second or two. “Back as before” brings the old brightness back.",
+  "ifnot": "An outside monitor needs the small program ddcutil on the PC, and some monitors do not allow it at all. The app says which it is."
+ },
+ {
+  "title": "Read and answer texts on the PC",
+  "do": [
+   [
+    "phone",
+    "On “Messages”, turn on “Text messages”. Android asks for SMS: allow it. If it does not ask or refuses, do the step with “Open App info” from number 6."
+   ],
+   [
+    "pc",
+    "On “Messages”, choose “Texts” and press “Turn on”."
+   ]
+  ],
+  "then": "Your conversations appear after a moment. An answer goes out from the phone and costs what a text costs.",
+  "ifnot": "Chats of the newer kind (RCS), pictures and groups cannot be shown. Answer those through their notification."
+ },
+ {
+  "title": "After a restart",
+  "do": [
+   [
+    "phone",
+    "Nothing to do. If the line was on, it comes back once you have unlocked the phone."
+   ],
+   [
+    "pc",
+    "Open PC Interlink again. It does not start by itself."
+   ]
+  ],
+  "then": "A few seconds later both say “Connected”. Every switch is as you left it.",
+  "ifnot": "Press “Reconnect” on “Connection”. It tells you what is in the way."
+ }
+]

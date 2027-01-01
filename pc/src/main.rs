@@ -8,16 +8,21 @@ use serde_json::{Value, json};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Notify;
 
 const MAX_LINE: u64 = 1024 * 1024;
 
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
+
+static OURS: AtomicBool = AtomicBool::new(false);
+static QUIT: Notify = Notify::const_new();
 
 fn main() -> io::Result<()> {
     let home = PathBuf::from(env("HOME").unwrap_or("/".into()));
@@ -42,6 +47,11 @@ fn main() -> io::Result<()> {
         }
         if k == "--no-mdns" {
             cfg.mdns = false;
+            continue;
+        }
+        // started by a window, which may end it again
+        if k == "--for-window" {
+            OURS.store(true, Relaxed);
             continue;
         }
         let v = a.next().ok_or_else(|| usage(&k))?;
@@ -81,6 +91,7 @@ async fn run(cfg: Config, socket: PathBuf) -> io::Result<()> {
             c = l.accept() => if let Ok((c, _)) = c { tokio::spawn(window(hub.clone(), c)); },
             _ = term.recv() => break,
             _ = int.recv() => break,
+            _ = QUIT.notified() => break,
         }
     }
     hub.close().await;
@@ -134,6 +145,11 @@ async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
     let error = |e: String| json!({"error": e});
     match (text("do"), peer) {
         ("status" | "watch", _) => hub.status(),
+        // the last window closes; only if a window started this program
+        ("quit", _) if OURS.load(Relaxed) => {
+            QUIT.notify_one();
+            json!(true)
+        }
         ("invite", _) => json!({"code": hub.open_invite()}),
         ("uninvite", _) => {
             hub.close_invite();

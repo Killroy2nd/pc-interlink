@@ -43,7 +43,7 @@ if none: print("=" * 100 + "\nParts whose package holds no text of its own:\n" +
 ' > "$P/THIRD-PARTY-TEXTS.txt"
 [ "$(wc -c < "$P/THIRD-PARTY-TEXTS.txt")" -gt 20000 ] || { echo "the licence texts are missing"; exit 1; }
 # the pictures stay in the repository
-sed -i 's#](pictures/#](https://github.com/Killroy2nd/pc-interlink/raw/main/pictures/#g' "$P/README.md"
+sed -Ei 's#(\]\(|src=")(\.\./)?pictures/#\1https://github.com/Killroy2nd/pc-interlink/raw/main/pictures/#g' "$P/README.md" "$P"/docs/*.md
 # our own files were checked when they were published; the addresses in the licence texts belong to their authors and stay
 if grep -rqF -e "$HOME" -e "$(readlink -f "$HOME")" "$P"; then echo "folders of this PC are in the package"; exit 1; fi
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$O" -c "$NAME" | gzip -n9 > "$P.tar.gz"

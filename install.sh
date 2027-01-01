@@ -69,4 +69,4 @@ echo "Everything is here."
 echo; [ -z "$ready" ] && echo "Building. The first time this takes some minutes ..."
 if [ -n "$ready" ]; then "$R/dev/menu.sh" --ready; else "$R/dev/menu.sh"; fi || { echo "That did not work. The lines above say why."; exit 1; }
 echo; echo "Done. PC Interlink is in your app menu. Keep this folder, the entry points into it."
-[ -f "$R/out/PC-Interlink-debug.apk" ] || echo "The phone app is built separately: see \"The phone app\" in README.md."
+[ -f "$R/out/PC-Interlink-debug.apk" ] || echo "The phone app is built separately: see \"The phone app\" in $([ -f "$R/docs/DETAILS.md" ] && echo docs/DETAILS.md || echo README.md)."

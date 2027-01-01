@@ -107,7 +107,7 @@ impl Hub {
                     l.insert(0, n.clone());
                     l.truncate(NOTES);
                 }
-                self.event(json!({"ev": "note", "peer": peer, "note": n}));
+                self.event(json!({"ev": "note", "peer": peer, "old": v["old"] == true, "note": n}));
             }
             "note_gone" => {
                 rt.extras.lock().unwrap().notes.retain(|x| x["id"] != v["id"]);
@@ -178,7 +178,8 @@ impl Hub {
         }
         self.change(|s| {
             if let Some(o) = s.peer_mut(&p.hex()) {
-                (o.keep, o.keep_at) = (mode.into(), now());
+                // newer than the last one in any case: the other side only takes what is newer
+                (o.keep, o.keep_at) = (mode.into(), now().max(o.keep_at + 1));
                 o.until = (mode == "hour").then(|| now() + HOUR);
             }
         });

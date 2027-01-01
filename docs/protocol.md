@@ -111,8 +111,8 @@ The connection ends after pairing. The normal line is a new one. A known device 
 | `battery` | `pct`, `charging` | phone | 0 to 100 |
 | `ring` | `on` | both | where are you? |
 | `clip` | `text` | both | copied text, sent when a person presses the button |
-| `note` | `id`, `app`, `title`, `text`, `answer` | phone | a notification, new or changed; only to a device whose `want` has `notes`. `answer`: it can be answered |
-| `note_gone` | `id` | phone | it is gone there |
+| `note` | `id`, `app`, `title`, `text`, `answer`, `old` | phone | a notification, new or changed; only to a device whose `want` has `notes`. Sent again after every break, because the PC forgets them with the line. `answer`: it can be answered; `old`: show it, but do not make it pop up (again) |
+| `note_gone` | `id` | phone | it is gone there, or may not be shown any more |
 | `note_answer` | `id`, `text` | PC | answer it |
 | `note_close` | `id` | PC | remove it on the phone |
 

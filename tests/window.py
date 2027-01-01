@@ -210,6 +210,54 @@ try:
     click('power'); until('allowed', lambda: pc.peer(phone)['may_power'])
     say(t='power', do='off'); until('counts down here too', lambda: has('Pocket turns this PC off in')); shot('29-countdown'); problems('countdown'); click('undo'); until('undone', lambda: has('This PC stays on') and not has('turns this PC off in')); run(5.5); check('nothing was turned off', not pc.told('PowerOff'))
     click('power'); until('off again', lambda: not pc.peer(phone)['may_power'])
+    # ---- every switch there is: flipped, and still so after the window and the background program were started anew
+    pc.set('portal', 0); pc.ask('light', set=60); S_ = A.look.Switch
+    def switches():
+        o = {}
+        for page in A.PAGES:
+            app.show_page(page); run(.2)
+            def walk(w):
+                if isinstance(w, S_): o[w.get_name()[3:]] = (page, w.on)
+                k = w.get_first_child()
+                while k: walk(k); k = k.get_next_sibling()
+            walk(app.win.over)
+        return o
+    def anew():
+        app.win.close(); run(.3); app.win = None; pc.stop(); pc.start(); app.activate(); until('window again', lambda: app.win.s and pc.on(phone) and app.win.peer()); app.win.set(pick=phone.fp_); run(.3)
+    first = switches(); fp = phone.fp_[:8]; print('    switches:', ', '.join(sorted(k.split('-')[0] for k in first)))
+    check('all known switches are there', {k.split('-')[0] for k in first} >= {'tell', 'stay', 'texts', 'notes', 'control', 'power'})
+    for turn in ('flipped', 'and back'):
+        now = switches()
+        for k, (page, on) in now.items():
+            app.show_page(page); run(.2)
+            if app.win.find('do-' + k) and isinstance(app.win.find('do-' + k), S_) and app.win.find('do-' + k).on == on: click(k); run(.3)
+        want = {k: not on for k, (page, on) in now.items()}; anew(); got = {k: False for k in want} | {k: on for k, (page, on) in switches().items()}  # on the page Messages one that is off is a button
+        check(f'every switch {turn}, and kept: ' + str({k: (v, got.get(k)) for k, v in want.items() if got.get(k) != v}), all(got.get(k) == v for k, v in want.items()))
+    for k in ('hour', 'always', 'home'): app.show_page('connection'); click('keep-' + k); run(.1)
+    for k in ('home', 'always'): click('keep-' + k)
+    app.show_page('settings'); click('theme-light'); click('folder-' + fp); click('to-1'); run(.3); f = pc.peer(phone)['folder']; anew()
+    check('how long, the same on both', pc.peer(phone)['keep'] == 'always' and phone.peer(pc)['keep'] == 'always'); check('folder', pc.peer(phone)['folder'] == f); check('look', app.win.prefs['theme'] == 'light'); app.show_page('settings'); click('theme-dark')
+    # what the switches promise
+    if app.win.prefs['tell']: click('tell')
+    app.win._layer('toast', None); phone.send(pc, make(phone, 'quiet.txt', 10)); until('arrived', lambda: any(x['name'] == 'quiet.txt' for x in pc.status()['past'])); run(.5); check('not a word about it', 'toast' not in app.win.layers)
+    click('tell'); phone.send(pc, make(phone, 'loud.txt', 10)); until('now it says so', lambda: has('loud.txt went to')); app.win._layer('toast', None)
+    popped = []; was = app.win.desktop; app.win.desktop = lambda *a: popped.append(a[0]); pc.ask('notes', peer=phone.fp_, on=True); app.win.set(inbox='notes', page='messages'); note = lambda i, **k: say(t='note', id=i, app='Post', title='Card ' + i, text='Hello', answer=False, **k)
+    note('n1'); note('n2', old=True); until('both are listed', lambda: has('Card n1', 'Card n2')); check('only the new one pops up', popped == ['Post: Card n1'])
+    phone.stop(); until('gone with the phone', lambda: not has('Card n1')); phone.start(); until('line', lambda: pc.on(phone) and phone.on(pc)); note('n1', old=True); until('there again', lambda: has('Card n1')); check('without popping up again', len(popped) == 1)
+    say(t='note_gone', id='n1'); until('taken back', lambda: not has('Card n1')); app.win.desktop = was; pc.ask('notes', peer=phone.fp_, on=False)
+    # "stay connected when this window is closed", with the real programs
+    two = S + '/two'; os.makedirs(two + '/run', mode=0o700); os.makedirs(two + '/config/' + A.APP['id']); env2 = {**os.environ, 'XDG_RUNTIME_DIR': two + '/run', 'XDG_CONFIG_HOME': two + '/config', 'XDG_DATA_HOME': two + '/data', 'WAYLAND_DISPLAY': S + '/run/test', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/none', 'PCINTERLINKD': net.PC_BIN}
+    import socket as so
+    def lives():
+        c = so.socket(so.AF_UNIX); c.settimeout(2)
+        try: c.connect(f'{two}/run/{A.APP["id"]}.sock'); return True
+        except OSError: return False
+        finally: c.close()
+    for turn, stay, after in (('on', True, True), ('off again in a later window', False, False), ('off from the start', False, False)):
+        json.dump({'stay': stay}, open(f'{two}/config/{A.APP["id"]}/window.json', 'w')); w = subprocess.Popen([sys.executable, ROOT + '/pc/window/app.py'], env=env2, stderr=subprocess.DEVNULL)
+        until('it runs', lives); run(1.5); w.terminate(); until('window closed', lambda: w.poll() is not None); run(1); check(f'stay connected, {turn}', lives() == after)
+    # ---- first steps
+    app.show_page('settings'); click('first-steps'); steps = json.load(open(ROOT + '/shared/first-steps.json')); check('first steps, all of them', has('First steps', *[x['title'] for x in steps])); shot('34-first-steps'); problems('first steps'); click('close'); check('closed', not has(steps[0]['title']))
     # ---- background program dies, window lives
     pc.kill(); until('says so', lambda: has('One moment')); pc.start(); until('goes on', lambda: app.win.s and not has('One moment'))
     # ---- removing

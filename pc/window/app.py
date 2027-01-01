@@ -125,7 +125,7 @@ class Window(Gtk.ApplicationWindow):
             elif e['state'] == 'failed':
                 self.say(f'{e["name"]}: ' + PROBLEM.get(e['why'], PROBLEM['bad']).format(n='this PC' if e['in'] else n), *([] if e['in'] else [('Show', lambda: self.go('files'))]))
         elif kind == 'pair' and self.pairing: self._pair_event(e)
-        elif kind == 'note': self.desktop(f'{e["note"]["app"]}: {e["note"]["title"]}', e['note']['text'])
+        elif kind == 'note' and not e.get('old'): self.desktop(f'{e["note"]["app"]}: {e["note"]["title"]}', e['note']['text'])
         elif kind == 'talk': self._talk(e)
         elif kind == 'text_sent': self._sent(e)
         elif kind == 'clip': self.say(f'Copied text from {self.name_of(e["peer"])}', ('Put it into my clipboard', lambda: self.get_clipboard().set(e['text'])))
@@ -368,6 +368,12 @@ class Window(Gtk.ApplicationWindow):
         who = self.segment('of', [(d['fp'], d['name'][:16]) for d in self.peers()[:4]], p['fp'], lambda k: self.set(pick=k)) if len(self.peers()) > 1 else None
         return col(box(text('Messages', 'cond h1', x=True), who, self.segment('inbox', [('texts', 'Texts'), ('notes', 'Notifications')], self.inbox, lambda k: self.set(inbox=k, edit=None))), body, gap=18)
 
+    def steps_page(self):
+        """The same list as docs/first-ten-minutes.md; both are made from shared/first-steps.json."""
+        who = {'pc': 'PC', 'phone': 'Phone', 'android': 'Android', 'both': 'Both'}; plain = lambda s: s.replace('*', '')
+        rows = [col(text(f'{i}. {s["title"]}', 'cond h2'), *[box(self._top(css(text(who[w], 'b small'), 'who')), text(plain(d), x=True), gap=12) for w, d in s['do']], text(plain(s['then']), 'soft'), text('If not: ' + plain(s['ifnot']), 'soft small'), gap=8, c='step-by') for i, s in enumerate(json.load(open(look._find('first-steps.json'))), 1)]
+        return col(box(text('First steps', 'cond m', x=True), self.button(None, 'close', lambda: self.set(sheet=None), icon='x', tip='Close', c='ico')), *rows, gap=22)
+
     # ---- text messages ----
 
     def page_texts(self, p):
@@ -573,7 +579,8 @@ class Window(Gtk.ApplicationWindow):
         f = col(t('This PC'), list_(self.switch(self.prefs['stay'], 'stay', pr('stay'), 'Stay connected when this window is closed', 'Otherwise the line ends with the window'), c='card list'))
         d = col(t(f'Stay connected to {p["name"]}'), self.keep_cards(p)) if p else None
         g = text(f'{APP["name"]} {VERSION}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')
-        l, r = col(a, b, e, gap=18), col(c, f, d, g, gap=18); self._top(l); self._top(r)
+        h = self.button('First steps', 'first-steps', lambda: self.set(sheet=('steps', None)), c='line')
+        l, r = col(a, b, e, gap=18), col(c, f, d, h, g, gap=18); self._top(l); self._top(r)
         return col(text('Settings', 'cond h1'), box(l, r, gap=22, even=True), gap=18)
     def pref(self, k, v):
         self.prefs[k] = v
@@ -586,7 +593,9 @@ class Window(Gtk.ApplicationWindow):
     # ---- sheets ----
 
     def sheet_page(self):
-        kind, fp = self.sheet; p = next((p for p in self.peers() if p['fp'] == fp), None)
+        kind, fp = self.sheet
+        if kind == 'steps': return self.steps_page()
+        p = next((p for p in self.peers() if p['fp'] == fp), None)
         if not p: self.sheet = None; return box()
         head = lambda t: box(text(t, 'cond m', x=True), self.button(None, 'close', lambda: self.set(sheet=None), icon='x', tip='Close', c='ico'))
         if kind == 'forget':

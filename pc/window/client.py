@@ -23,7 +23,7 @@ class Client:
         except GLib.Error:
             self.tries += 1
             if self.program and (self.child is None or self.child.poll() is not None) and self.tries % 20 == 1:
-                try: self.child = subprocess.Popen([self.program, *self.extra, '--socket', self.path], stdin=subprocess.DEVNULL)
+                try: self.child = subprocess.Popen([self.program, *self.extra, '--for-window', '--socket', self.path], stdin=subprocess.DEVNULL)
                 except OSError as e: print('cannot start the background program:', e)
             GLib.timeout_add(100 if self.tries < 50 else 1000, self.again); return
         self.tries = 0
@@ -63,6 +63,7 @@ class Client:
 
     def close(self, leave_running):
         self.closed = True
+        if not leave_running: self.ask('quit')  # one that an earlier window left running; it only listens if a window started it
         if self.child and not leave_running and self.child.poll() is None:
             self.child.terminate()
             try: self.child.wait(3)
