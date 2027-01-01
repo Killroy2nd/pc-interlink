@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <style name="Plain" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/back</item>
+    </style>
+    <color name="back">#0E1C21</color>
+</resources>

@@ -1,0 +1,2 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"><rect x="8" y="8" width="112" height="112" rx="28" fill="#16282e"/><g transform="translate(-11.6 -8.8) scale(1.4)" fill="none" stroke-linecap="round"><path d="M34 42Q54 70 74 42" stroke="#ffb81c" stroke-width="9"/><path d="M41.2 47.2l-3.2 5M49 53.6l-1.6 5.6M59 53.6l1.6 5.6M66.8 47.2l3.2 5" stroke="#a86400" stroke-width="2.4"/><circle cx="34" cy="42" r="9" fill="#eef4f2"/><circle cx="74" cy="42" r="9" fill="#eef4f2"/></g></svg>

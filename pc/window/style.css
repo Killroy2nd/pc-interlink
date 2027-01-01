@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Colours and sizes of the design page (design/index.html). The colours themselves are set in look.py. */
+window.pcw { background: var(--bg); } .pcw headerbar, .pcw .titlebar { background: var(--surface); color: var(--ink); box-shadow: none; border: none; min-height: 46px; }
+.pcc { color: var(--ink); font-family: Barlow, "Adwaita Sans", sans-serif; font-size: 16px; font-weight: 500; }
+.pcc label { line-height: 1.3; }
+.cond { font-family: "Barlow Semi Condensed", Barlow, sans-serif; font-weight: 700; }
+.h1 { font-size: 34px; } .h2 { font-size: 22px; } .xl { font-size: 46px; } .l { font-size: 30px; } .m { font-size: 26px; } .s { font-size: 19px; }
+.soft { color: var(--soft); } .small { font-size: 15px; } .b { font-weight: 600; } .bad { color: var(--bad); }
+.num { font-feature-settings: "tnum"; }
+.pcc button { min-height: 52px; min-width: 48px; padding: 0 18px; border-radius: 12px; background: var(--raised); color: var(--ink); font-weight: 600; border: none; box-shadow: none; text-shadow: none; outline: 0 solid transparent; transition: background 120ms; }
+.pcc button:hover { background: color-mix(in srgb, var(--raised) 82%, var(--ink)); }
+.pcc button:disabled { opacity: .45; }
+.pcc button.go { background: var(--rope); color: var(--on-rope); } .pcc button.go:hover { background: #ffc94d; }
+.pcc button.line { background: none; box-shadow: inset 0 0 0 1.5px var(--line); } .pcc button.line:hover { background: var(--raised); }
+.pcc button.ico { min-width: 48px; min-height: 48px; padding: 0; background: none; } .pcc button.ico:hover { background: var(--raised); }
+.pcc button.tall { min-height: 64px; font-size: 19px; }
+.pcc button.big { background: var(--rope); color: var(--on-rope); border-radius: 20px; min-height: 112px; padding: 0 24px; font-weight: 500; } .pcc button.big:hover { background: #ffc94d; }
+.pcc button:focus-visible, .pcc entry:focus-within, .pcc .sw:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.rail { background: var(--surface); padding: 18px 12px; }
+.rail .brand { font-size: 23px; padding: 2px 10px 16px 10px; }
+.pcc .rail button { background: none; color: var(--soft); min-height: 52px; padding: 0 12px; } .pcc .rail button:hover { color: var(--ink); }
+.pcc .rail button.here { background: var(--raised); color: var(--ink); } .rail button.here .icon { color: var(--mark); }
+.pcc .rail button.state { background: var(--bg); color: var(--ink); border-radius: 14px; padding: 12px; }
+.page { padding: 26px 30px 30px 30px; }
+.card { background: var(--surface); border-radius: 14px; padding: 16px; } .card.list { padding: 4px 16px; } .card.slim { padding: 10px 18px; }
+.list > * + * { border-top: 1px solid var(--line); }
+.hero { background: var(--surface); border-radius: 22px; padding: 20px 26px 14px 26px; }
+.pic { background: var(--raised); border-radius: 14px; min-width: 56px; min-height: 56px; } .pic.l { min-width: 72px; min-height: 72px; border-radius: 18px; }
+.pcc button.pick { padding: 0; min-width: 56px; min-height: 56px; border-radius: 14px; background: none; } .pcc button.pick.on { box-shadow: 0 0 0 3px var(--rope); }
+.type { background: var(--raised); border-radius: 11px; min-width: 48px; min-height: 48px; }
+.drop { background: var(--surface); border-radius: 24px; border: 3px dashed var(--rope); padding: 20px; }
+.drop.over { background: var(--rope); color: var(--on-rope); } .drop.over .soft { color: var(--on-rope); }
+.place .icon { color: var(--mark); } .place { font-weight: 600; }
+.seg { background: var(--surface); border-radius: 13px; padding: 4px; } .pcc .seg button { background: none; min-height: 48px; padding: 0 12px; border-radius: 10px; color: var(--soft); } .pcc .seg button.on { background: var(--ink); color: var(--bg); }
+.pcc entry { background: var(--bg); color: var(--ink); border: 1.5px solid var(--slack); border-radius: 11px; min-height: 48px; padding: 0 14px; box-shadow: none; outline: 0 solid transparent; } .pcc entry.s { font-size: 20px; }
+.pcc button.choice { background: var(--surface); min-height: 72px; padding: 6px 16px; border-radius: 14px; font-weight: 500; } .pcc .sheet button.choice { background: var(--raised); min-height: 60px; } .pcc button.choice.on { box-shadow: inset 0 0 0 2.5px var(--rope); }
+.dot { min-width: 24px; min-height: 24px; border-radius: 12px; box-shadow: inset 0 0 0 2px var(--slack); } .choice.on .dot { box-shadow: inset 0 0 0 7px var(--rope); background: var(--on-rope); }
+.trouble { background: var(--bad-bg); border-radius: 14px; padding: 18px; }
+.step { min-width: 28px; min-height: 28px; border-radius: 14px; box-shadow: inset 0 0 0 2px var(--ink); font-size: 17px; }
+.bar { min-height: 6px; border-radius: 3px; background: var(--line); } .bar.on { background: var(--rope); }
+.word { background: var(--raised); border-radius: 12px; padding: 18px 26px; font-size: 40px; }
+.qr { background: #fff; border-radius: 18px; padding: 16px; }
+.dim { background: rgba(4, 11, 13, .8); }
+.sheet { background: var(--surface); border-radius: 18px; padding: 26px; }
+.toast { background: var(--ink); color: var(--bg); border-radius: 14px; padding: 8px 8px 8px 16px; min-height: 48px; } .pcc .toast button { background: none; color: var(--bg); text-decoration: underline; min-height: 48px; }
+.ava { background: var(--raised); border-radius: 12px; min-width: 44px; min-height: 44px; font-size: 19px; box-shadow: inset 0 0 0 1.5px var(--line); }
+.pcc progressbar trough { background: var(--raised); min-height: 8px; border-radius: 4px; border: none; } .pcc progressbar progress { background: var(--rope); min-height: 8px; border-radius: 4px; border: none; }
+.cover { background: var(--bg); padding: 34px 56px; }
+.pcc .sw { min-width: 64px; min-height: 48px; padding: 0; background: none; } .pcc .sw:hover { background: none; }

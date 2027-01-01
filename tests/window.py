@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Uses the window like a person would, in the private test network with pretend devices, on a screen that only exists in memory.
+
+  dev/window.sh            walks through everything, takes pictures of every page into pc/window/pictures"""
+import hashlib, json, os, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import net
+from net import Device, ROOT, wait
+
+net.enter()
+S = '/mnt/screen'; os.makedirs(S + '/run', mode=0o700)
+os.environ.update(XDG_RUNTIME_DIR=S + '/run', XDG_CONFIG_HOME=S + '/config', XDG_DATA_HOME=S + '/data', PCSUITE_STATUS=S + '/status', GSK_RENDERER='cairo', GDK_BACKEND='wayland', WAYLAND_DISPLAY='test', GTK_A11Y='none', ADW_DISABLE_PORTAL='1', GIO_USE_VFS='local', GSETTINGS_BACKEND='memory')
+# a message bus of its own that starts nothing: the real desktop's helpers stay out of this
+open(S + '/bus.conf', 'w').write(f'<busconfig><type>session</type><listen>unix:path={S}/bus</listen><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>')
+bus = subprocess.Popen(['dbus-daemon', '--nofork', '--config-file=' + S + '/bus.conf']); os.environ['DBUS_SESSION_BUS_ADDRESS'] = f'unix:path={S}/bus'
+weston = subprocess.Popen(['weston', '--backend=headless', '--width=1280', '--height=900', '--socket=test', '--idle-time=0'], stdout=open(S + '/weston.log', 'w'), stderr=subprocess.STDOUT)
+for _ in range(200):
+    if os.path.exists(S + '/run/test'): break
+    time.sleep(.05)
+pc = Device('Workbench', '10.9.0.1', kind='pc', desktop=True)
+HOME = os.environ['HOME'] = pc.dir  # so that folders read as the user would see them
+sys.path.insert(0, ROOT + '/pc/window')
+import app as A
+from gi.repository import GLib, Graphene, Gtk
+OUT = ROOT + '/pc/window/pictures'; os.makedirs(OUT, exist_ok=True)
+loop = GLib.MainContext.default(); bad = []; good = 0
+
+
+def run(secs=.15):
+    t = time.time()
+    while time.time() - t < secs: loop.iteration(False) or time.sleep(.005)
+def until(what, f, secs=12):
+    t = time.time()
+    while time.time() - t < secs:
+        run(.05)
+        try:
+            if f(): return check(what, True)
+        except (AttributeError, IndexError, KeyError, StopIteration, OSError, ValueError): pass
+    check(what, False)
+def check(what, ok):
+    if ok: global good; good += 1
+    else: print('FAIL', what, '::', words()[:500], flush=True)
+    if not ok: bad.append(what); shot('fail-' + str(len(bad)))
+def shot(name):
+    run(.5); w = app.win; p = Gtk.WidgetPaintable.new(w); s = Gtk.Snapshot(); W, H = w.get_width(), w.get_height()
+    p.snapshot(s, W, H); n = s.to_node()
+    if not w.get_native().get_renderer(): return  # closed already
+    w.get_native().get_renderer().render_texture(n, Graphene.Rect().init(0, 0, W, H)).save_to_png(f'{OUT}/{name}.png')
+def tree():
+    if not os.environ.get('TREE'): return
+    def walk(x, d=0):
+        ok, r = x.compute_bounds(app.win); print('  ' * d, type(x).__name__, x.get_css_classes()[:3], [int(v) for v in (r.get_x(), r.get_y(), r.get_width(), r.get_height())], x.get_vexpand(), x.measure(1, x.get_width())[:2])
+        k = x.get_first_child()
+        while k and d < 6: walk(k, d + 1); k = k.get_next_sibling()
+    walk(app.win.layers['pair'])
+    sys.stdout.flush(); os._exit(0)
+def words(w=None):
+    o = []
+    def walk(x):
+        if isinstance(x, Gtk.Label): o.append(x.get_label())
+        if isinstance(x, Gtk.Editable) and isinstance(x, Gtk.Entry): o.append(x.get_text())
+        k = x.get_first_child()
+        while k: walk(k); k = k.get_next_sibling()
+    walk(w or app.win); return ' | '.join(o)
+def has(*t): return all(x in words() for x in t)
+def click(name):
+    b = app.win.find('do-' + name)
+    assert b and b.get_mapped() and b.get_sensitive(), f'no button {name}: {words()[:600]}'
+    b.emit('clicked'); run()
+def write(name, t): e = app.win.find('do-' + name); e.set_text(t); run(.05)
+def problems(where):
+    """Too small to hit, or cut off at the edge."""
+    w = app.win; W = w.get_width()
+    def walk(x):
+        if isinstance(x, (Gtk.Button, Gtk.Entry)) and x.get_mapped():
+            ok, r = x.compute_bounds(w)
+            if r.get_height() < 47.5 or r.get_width() < 47.5: bad.append(f'{where}: {x.get_name()} only {r.get_width():.0f}x{r.get_height():.0f}')
+            if r.get_x() < 0 or r.get_x() + r.get_width() > W + 1: bad.append(f'{where}: {x.get_name()} sticks out')
+        k = x.get_first_child()
+        while k: walk(k); k = k.get_next_sibling()
+    walk(w.over)  # the title bar belongs to the desktop
+status = lambda: json.load(open(S + '/status/connect.json'))
+
+app = A.App(socket=pc.sock); app.register(None); app.activate()
+try:
+    until('window is there', lambda: app.win.s and has('Your phone is not here yet')); shot('01-no-device')
+    until('status file: nothing added', lambda: status()['line'] == 'No phone added yet', 8)
+    # ---- pairing
+    click('add'); until('code', lambda: app.win.code); shot('02-code'); tree(); problems('code')
+    open('/mnt/qr.txt', 'w').write(app.win.code + '\n' + '\n'.join(''.join('#' if c else '.' for c in r) for r in A.qr.make(app.win.code)))
+    phone = Device('Pocket', '10.9.0.2', kind='phone', java=bool(os.environ.get('PHONE_CP')))
+    # ---- the app itself for a phone that has nothing yet
+    A.APK = '/mnt/app.apk'; open(A.APK, 'wb').write(os.urandom(3_000_000))
+    with net.Inside(pc): click('get-app')
+    url = app.win.gift.url; get = lambda u, *a: subprocess.run(['nsenter', '-t', str(phone.ns), '-n', 'curl', '-s', '-m', '5', '-w', '%{http_code}', '-o', '/mnt/got', *a, u], capture_output=True, text=True).stdout
+    check('address of the PC in its network', url.startswith('http://10.9.0.1:')); shot('30-get-the-app'); problems('get the app')
+    check('nothing else is given', get(url.rsplit('/', 1)[0] + '/') == '404' and get(url.replace('PC-Interlink.apk', '../../../etc/passwd'), '--path-as-is') == '404' and not app.win.gift.got)
+    check('the phone gets it whole', get(url) == '200' and open('/mnt/got', 'rb').read() == open(A.APK, 'rb').read()); until('and the PC says so', lambda: has('The app is on your phone'))
+    click('have-app'); run(.6); check('closed afterwards', get(url) == '000'); until('the other code again', lambda: has('Point your phone’s camera at this'))
+    e = phone.watch(); phone.ask('join', code=app.win.code)
+    until('words', lambda: has('Same words on both?'))
+    while (x := json.loads(e.readline())).get('step') != 'words': pass
+    check('same words on both sides', has(*x['words'])); shot('03-words')
+    click('differ'); until('said no: nothing linked, new code', lambda: has('You said the words differ', 'Here is a new code')); check('nothing stored', not pc.status()['peers']); shot('04-words-differ')
+    run(.5); phone.ask('join', code=app.win.code); until('words again', lambda: has('Same words on both?')); click('same'); check('waits for the phone', has('Now say yes on the phone too')); phone.ask('answer', yes=True)
+    until('names', lambda: app.win.pairing['step'] == 3 and has('What do you call them?', 'Pocket')); shot('05-names')
+    write('name-peer', 'Pocket phone <b>&'); click('peer-pic-phone'); check('typed name stays when a picture is picked', has('Pocket phone <b>&')); write('name-peer', 'Pocket'); click('paired')
+    until('connected', lambda: has('Connected', 'Drop files for Pocket')); phone.ask('say', peer=pc.fp_, msg={'t': 'battery', 'pct': 82, 'charging': False}); until('battery', lambda: has('battery 82 %'))
+    # ---- files
+    def make(d, n, size): p = d.dir + '/out'; os.makedirs(p, exist_ok=True); p += '/' + n; open(p, 'wb').write(os.urandom(size)); return p
+    phone.send(pc, make(phone, 'harbour-walk.jpg', 3_100_000)); until('told where it went', lambda: has('harbour-walk.jpg went to Downloads / Pocket')); shot('06-arrived')
+    f = make(pc, 'shelf-plan.pdf', 420_000); app.win.send(app.win.peer(), [f]); until('delivered', lambda: has('shelf-plan.pdf is on Pocket'))
+    app.win.send(app.win.peer(), [pc.dir]); run(); check('folder refused kindly', has('Folders cannot be sent yet'))
+    deck = Device('Couch Deck', '10.9.0.3', kind='deck'); click('go-settings'); click('add'); until('code', lambda: app.win.code); deck.ask('join', code=app.win.code)
+    until('words for the second device', lambda: has('Same words on both?')); click('same'); deck.ask('answer', yes=True); until('names', lambda: app.win.pairing['step'] == 3 and app.win.find('do-peer-pic-handheld')); click('peer-pic-handheld'); click('paired')
+    until('both there', lambda: has('Pocket', 'Couch Deck') and len([p for p in app.win.peers() if p['state'] == 'on']) == 2); deck.send(pc, make(deck, 'level-04-save.zip', 12_000_00)); until('from the second', lambda: has('level-04-save.zip'))
+    app.win._layer('toast', None); shot('07-home'); problems('home')
+    until('status: counts only', lambda: status()['line'] == '2 devices connected' and status()['state'] == 'ok', 8)
+    click('go-files'); check('list says where', has('harbour-walk.jpg', 'Went to', 'Downloads / Pocket', 'Sent to Pocket', 'Delivered')); shot('08-files'); problems('files')
+    click('filter-in'); check('filter', not has('shelf-plan.pdf') and has('harbour-walk.jpg')); click('filter-all')
+    fp = phone.fp_[:8]; click('folder-' + fp); shot('09-change-folder'); problems('folder'); click('to-0'); until('new folder', lambda: pc.peer(phone)['folder'].endswith('/Pictures/Pocket')); click('close-2')
+    phone.send(pc, make(phone, 'kitchen.jpg', 5000)); until('next one goes there', lambda: has('kitchen.jpg went to Pictures / Pocket')); check('really', os.path.exists(pc.dir + '/Pictures/Pocket/kitchen.jpg'))
+    os.remove(pc.dir + '/Pictures/Pocket/kitchen.jpg'); click('go-home'); click('go-files'); check('honest when it was moved', has('Moved or deleted since'))
+    # ---- on the way, asleep, waiting
+    app.win.set(pick=phone.fp_); pc.slow(2); app.win.send(app.win.peer(), [make(pc, 'rain-on-tent.mp4', 30_000_000)]); until('on its way', lambda: app.win.bars and has(' of 30 MB')); run(1); app.win._layer('toast', None); shot('10-on-the-way')
+    until('status: busy', lambda: (lambda s: s['state'] == 'busy' and s['line'] == '1 file on the way' and 0 < s['progress'] < 1)(status()), 9)
+    click('go-home'); run(.5); shot('11-home-on-the-way')
+    phone.freeze(True); until('asleep, and the page stays with this device', lambda: has('Pocket is probably asleep')); run(1); shot('12-home-asleep'); click('go-connection'); check('says what helps', has('Pick up Pocket and unlock it', '1 file waits')); shot('13-connection-trouble'); problems('trouble')
+    click('reconnect'); check('button answers at once', has('Connecting …')); phone.freeze(False); pc.slow(0); until('back by itself, file whole', lambda: phone.status()['past'] and any(p['name'] == 'rain-on-tent.mp4' and p['ok'] for p in phone.status()['past']), 20)
+    until('connected', lambda: has('Connected')); app.win._layer('toast', None); shot('14-connection'); problems('connection')
+    click('keep-hour'); until('hour, on both', lambda: has('Turns itself off in 60 minutes') and phone.peer(pc)['keep'] == 'hour'); phone.ask('keep', peer=pc.fp_, mode='always'); run(1.2); phone.ask('keep', peer=pc.fp_, mode='always'); until('changed on the phone, seen here', lambda: has('Stays on until you turn it off'))
+    click('off'); until('off', lambda: has('You turned the line off', 'Turn on again')); shot('15-turned-off'); click('reconnect'); until('on again', lambda: has('Connected') and pc.on(phone))
+    # ---- names from either side
+    click('go-settings'); app.win._layer('toast', None); shot('16-settings'); problems('settings'); click('rename-' + fp); run(.3); shot('17-rename'); write('name', 'Trail phone'); phone.ask('say', peer=pc.fp_, msg={'t': 'battery', 'pct': 81}); run(.5)
+    check('typing is not disturbed by news', app.win.find('do-name').get_text() == 'Trail phone'); click('save'); until('renamed there too', lambda: phone.status()['me']['name'] == 'Trail phone' and has('Trail phone'))
+    phone.ask('rename', peer=pc.fp_, name='Desk'); until('renamed from the phone', lambda: has('Desk')); phone.ask('rename', name='Pocket'); until('phone renames itself', lambda: has('Notifications from Pocket'))
+    click('rename-me'); write('name', '   '); click('save'); check('an empty name changes nothing', pc.status()['me']['name'] == 'Desk')
+    # ---- notifications
+    click('go-messages'); check('off at first', has('Notifications are off')); shot('18-messages-off'); click('notes-on'); until('on', lambda: has('Nothing new.')); note = lambda **m: phone.ask('say', peer=pc.fp_, msg={'t': 'note', **m})
+    note(id='a', app='Calendar', title='Dentist', text='Tomorrow at 9:30'); note(id='b', app='Parcel Post', title='Arriving today', text='Between 15:00 and 17:00.'); note(id='c', app='Chatterbox', title='Mira <i>', text='The tickets are here, look!', answer=True)
+    until('shown', lambda: has('Mira <i>', 'Dentist', 'Chatterbox')); shot('19-messages'); problems('messages')
+    w = phone.watch(); click('answer-0'); write('answer-text', 'On my way'); note(id='d', app='Weather', title='Rain', text='soon'); run(.4); check('answer is not lost when news come', app.win.find('do-answer-text').get_text() == 'On my way'); click('answer-send')
+    if phone.java:
+        while (x := json.loads(w.readline())).get('ev') != 'note_answer': pass
+        check('answer arrives', x['id'] == 'c' and x['text'] == 'On my way')
+    until('the late one is there now', lambda: has('Rain')); click('gone-0'); check('cleared', not has('Rain'))
+    # ---- small things
+    click('go-home'); click('ring'); until('ring', lambda: has('Stop ringing')); click('ring'); app.win.get_clipboard().set('copied words'); run(.3); click('clip'); until('copied text', lambda: has('Sent to Pocket') or has('There is no copied text'))
+    phone.ask('say', peer=pc.fp_, msg={'t': 'clip', 'text': 'x'}); until('from the phone', lambda: has('Copied text from Pocket'))
+    small = pc.dir + '/small'; os.mkdir(small); net.sh(f'mount -t tmpfs -o size=2m t {small}'); pc.ask('folder', peer=phone.fp_, path=small); big = phone.send(pc, make(phone, 'too-big.bin', 9_000_000)); until('full disk said', lambda: has('too-big.bin: Not enough room on this PC')); phone.ask('cancel', id=big)
+    deck.fp_; deck.stop(); gone = make(pc, 'gone.txt', 50); app.win.pick = deck.fp_; until('deck is away', lambda: not pc.on(deck)); app.win.send(next(p for p in app.win.peers() if p['fp'] == deck.fp_), [gone]); until('waits', lambda: has('Goes by itself once Couch Deck is there')); os.remove(gone); deck.start(); until('problem named', lambda: has('gone.txt: The file is not here any more')); click('go-files'); check('with a way out', has('The file is not here any more', 'Try again')); shot('20-problem')
+    until('status: look', lambda: status()['state'] == 'look' and status()['line'] == '1 file could not be sent', 9); click('cancel-' + app.win.s['outs'][0]['id'][:6]); until('gone', lambda: not app.win.s['outs'])
+    for d in (S + '/status/connect.json',): check('status names nobody', not any(n in open(d).read() for n in ('Pocket', 'Deck', 'Desk', 'gone', '10.9')))
+    # ---- light, small window
+    click('go-settings'); click('theme-light'); app.win._layer('toast', None); shot('21-settings-light'); click('go-home'); shot('22-home-light'); click('go-files'); shot('23-files-light'); check('remembered', json.load(open(S + '/config/' + A.APP['id'] + '/window.json'))['theme'] == 'light'); click('go-settings'); click('theme-dark')
+    app.win.set_default_size(980, 640); run(.5)
+    for p in A.PAGES: app.show_page(p); run(.3); problems(f'{p}, small window'); shot('24-small-' + p) if p in ('home', 'connection') else None
+    # ---- --open
+    for page, want in (('files', 'files'), ('connection', 'connection'), ('nonsense', 'home'), ('', 'home'), ('../../etc', 'home'), ('A' * 5000, 'home'), ('files\n', 'home'), ('pair', 'home'), ('-', 'home'), ('settings', 'settings')):
+        app.show_page(page); check(f'--open {page[:12]!r}', app.win.page == want and not app.win.pairing)
+    r = subprocess.run([sys.executable, '-c', f'import sys; sys.path.insert(0, {ROOT + "/pc/window"!r}); import app; app.GLib.set_prgname(app.APP["id"]); sys.exit(app.App().run(["x", "--open", "messages"]))'], timeout=None) if False else subprocess.Popen([sys.executable, ROOT + '/pc/window/app.py', '--open', 'messages'])
+    until('a second start brings the page to the open window', lambda: app.win.page == 'messages'); until('and ends', lambda: r.poll() == 0)
+    app.win.add(); app.show_page('files'); check('--open leaves an open question open', app.win.pairing); app.win.leave_pairing()
+    # ---- the status folder makes trouble
+    st = app.win.status
+    def tick(): st.at = 0; st.last = None; return st.tick(app.win.s, {})
+    import shutil; shutil.rmtree(S + '/status'); check('status folder missing: made again', tick() and status()['app'] == 'connect')
+    shutil.rmtree(S + '/status'); open(S + '/status', 'w').close(); check('a file in its place: no harm', tick() is False); os.remove(S + '/status'); os.mkdir(S + '/status'); net.sh(f'mount -t tmpfs -o ro t {S}/status'); check('write-protected: no harm', tick() is False); net.sh(f'umount {S}/status')
+    s0 = {'peers': [{'state': 'on', 'why': None}], 'outs': []}; st.at, st.last = 0, None; mv = {'a': {'size': 100, 'at': 50}}
+    check('pace: at most every 5 s, busy at least every 2 min, quiet otherwise', [st.tick(s0, {}, 1000), st.tick(s0, mv, 1002), st.tick(s0, mv, 1005), st.tick(s0, mv, 1100), st.tick(s0, mv, 1116), st.tick(s0, {}, 1122), st.tick(s0, {}, 9999)] == [True, False, True, False, True, True, False])
+    lines = [A.Status.tick.__globals__['words'](a, b)[0] for a in (None, {'peers': [], 'outs': []}, s0, {'peers': s0['peers'], 'outs': [{'problem': None}] * 3}, {'peers': s0['peers'], 'outs': [{'problem': 'x'}]}, {'peers': [{'state': 'off', 'why': 'not_paired'}], 'outs': []}, {'peers': [{'state': 'off', 'why': None}], 'outs': []}) for b in ({}, mv)]
+    check('sentences are short', all(len(l) <= 80 for l in lines)); print('   ', sorted(set(lines)))
+    # ---- the remote, against a pretend desktop
+    wait('line', lambda: pc.on(phone)); app.show_page('remote'); app.win.set(pick=phone.fp_); say = lambda **m: phone.ask('say', peer=pc.fp_, msg=m); app.win._layer('toast', None)
+    check('both switches off at first', not pc.peer(phone)['may_control'] and not pc.peer(phone)['may_power']); shot('26-remote'); problems('remote')
+    pc.set('portal', 1); click('control'); until('told no', lambda: has('Your system was told no')); shot('27-remote-no'); pc.set('portal', 'wait'); click('ask-again'); until('asking', lambda: has('Your system is asking right now')); shot('28-remote-asking')
+    click('power'); until('allowed', lambda: pc.peer(phone)['may_power'])
+    say(t='power', do='off'); until('counts down here too', lambda: has('Pocket turns this PC off in')); shot('29-countdown'); problems('countdown'); click('undo'); until('undone', lambda: has('This PC stays on') and not has('turns this PC off in')); run(5.5); check('nothing was turned off', not pc.told('PowerOff'))
+    click('power'); until('off again', lambda: not pc.peer(phone)['may_power'])
+    # ---- background program dies, window lives
+    pc.kill(); until('says so', lambda: has('One moment')); pc.start(); until('goes on', lambda: app.win.s and not has('One moment'))
+    # ---- removing
+    app.show_page('settings'); click('rename-' + deck.fp_[:8]); click('forget-' + deck.fp_[:8]); check('asks first', has('Remove Couch Deck?')); shot('25-remove'); check('not yet', len(pc.status()['peers']) == 2); click('forget-yes'); until('removed', lambda: len(pc.status()['peers']) == 1)
+    app.win.close(); run(.5); check('status file goes with the window', not os.path.exists(S + '/status/connect.json')); check('a program we did not start keeps running', pc.status())
+    # ---- started alone: brings its background program and takes it away again, unless told to let it stay
+    env = {**os.environ, 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/none', 'PCINTERLINKD': net.PC_BIN}; sock = f'{S}/run/{A.APP["id"]}.sock'
+    def alone(): return subprocess.Popen([sys.executable, ROOT + '/pc/window/app.py', '--open', 'files'], env=env, stderr=subprocess.DEVNULL)
+    def there():
+        import socket
+        s = socket.socket(socket.AF_UNIX)
+        try: s.connect(sock); return True
+        except OSError: return False
+        finally: s.close()
+    w = alone(); until('brings its background program', there); run(1); w.terminate(); w.wait(10); until('and ends it', lambda: not there())
+    f = S + '/config/' + A.APP['id'] + '/window.json'; v = json.load(open(f)); v['stay'] = True; open(f, 'w').write(json.dumps(v))
+    w = alone(); until('again', there); run(1); w.terminate(); w.wait(10); run(1); check('stays when the user wants it', there())
+except Exception:
+    import traceback; traceback.print_exc(); bad.append('stopped'); shot('fail-stop'); print(words()[:1500])
+finally: weston.kill(); bus.kill()
+print(f'all good: {good} checks' if not bad else f'{len(bad)} bad:\n' + '\n'.join(map(str, bad[:40]))); sys.stdout.flush(); os._exit(bool(bad))

@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The background program. The window talks to it over a local socket that only
+//! this user can open: one JSON object per line, both ways.
+use pcinterlink::hub::{Config, Hub, Timing};
+use pcinterlink::identity::Fp;
+use pcinterlink::{app, code::Code};
+use serde_json::{Value, json};
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::signal::unix::{SignalKind, signal};
+
+const MAX_LINE: u64 = 1024 * 1024;
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.is_empty())
+}
+
+fn main() -> io::Result<()> {
+    let home = PathBuf::from(env("HOME").unwrap_or("/".into()));
+    let base = |k, or: &str| env(k).map(PathBuf::from).unwrap_or_else(|| home.join(or));
+    let mut cfg = Config {
+        dir: base("XDG_DATA_HOME", ".local/share").join(app("id")),
+        downloads: home.join("Downloads"),
+        port: 47110,
+        // a PC has power enough to try often, so the phone need not
+        timing: Timing { back_max: Duration::from_secs(10), ..Timing::default() },
+        mdns: true,
+        name: "My PC".into(),
+        kind: "pc".into(),
+    };
+    let mut socket = base("XDG_RUNTIME_DIR", ".cache").join(format!("{}.sock", app("id")));
+    let mut a = std::env::args().skip(1);
+    let usage = |x: &str| io::Error::new(io::ErrorKind::InvalidInput, format!("unknown or incomplete option {x}"));
+    while let Some(k) = a.next() {
+        if k == "--version" {
+            println!("{} {}", app("name"), env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        if k == "--no-mdns" {
+            cfg.mdns = false;
+            continue;
+        }
+        let v = a.next().ok_or_else(|| usage(&k))?;
+        let ms = || v.parse().map(Duration::from_millis).map_err(|_| usage(&k));
+        match k.as_str() {
+            "--dir" => cfg.dir = v.into(),
+            "--downloads" => cfg.downloads = v.into(),
+            "--socket" => socket = v.into(),
+            "--name" => cfg.name = v,
+            "--kind" => cfg.kind = v,
+            "--port" => cfg.port = v.parse().map_err(|_| usage(&k))?,
+            // only for tests
+            "--idle-ms" => cfg.timing.idle = ms()?,
+            "--answer-ms" => cfg.timing.answer = ms()?,
+            "--probe-ms" => cfg.timing.probe = ms()?,
+            "--back-ms" => cfg.timing.back = ms()?,
+            "--back-max-ms" => cfg.timing.back_max = ms()?,
+            _ => return Err(usage(&k)),
+        }
+    }
+    tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(run(cfg, socket))
+}
+
+async fn run(cfg: Config, socket: PathBuf) -> io::Result<()> {
+    if UnixStream::connect(&socket).await.is_ok() {
+        return Err(io::Error::new(io::ErrorKind::AddrInUse, "already running"));
+    }
+    let _ = std::fs::remove_file(&socket);
+    let hub = Hub::start(cfg).await?;
+    let old = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o177));
+    let l = UnixListener::bind(&socket);
+    rustix::process::umask(old);
+    let l = l?;
+    let (mut term, mut int) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+    loop {
+        tokio::select! {
+            c = l.accept() => if let Ok((c, _)) = c { tokio::spawn(window(hub.clone(), c)); },
+            _ = term.recv() => break,
+            _ = int.recv() => break,
+        }
+    }
+    hub.close().await;
+    let _ = std::fs::remove_file(&socket);
+    Ok(())
+}
+
+async fn window(hub: Arc<Hub>, c: UnixStream) {
+    let (r, mut w) = c.into_split();
+    let mut r = BufReader::new(r);
+    struct Looking(Arc<Hub>);
+    impl Drop for Looking {
+        fn drop(&mut self) {
+            self.0.watchers.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let mut looking = None;
+    let mut events: Option<tokio::sync::broadcast::Receiver<Value>> = None;
+    let mut line = Vec::new();
+    loop {
+        let out = tokio::select! {
+            n = async { (&mut r).take(MAX_LINE).read_until(b'\n', &mut line).await } => {
+                if !matches!(n, Ok(n) if n > 0) || line.last() != Some(&b'\n') { return }
+                let v: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
+                line.clear();
+                if v["do"] == "watch" {
+                    events = Some(hub.watch());
+                    looking.get_or_insert_with(|| {
+                        hub.watchers.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        Looking(hub.clone())
+                    });
+                }
+                json!({"re": v["do"], "n": v["n"], "is": order(&hub, &v).await})
+            }
+            e = async { match events.as_mut() { Some(e) => e.recv().await, None => std::future::pending().await } } => match e {
+                Ok(v) => v,
+                // too slow: the window must read everything again
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => json!({"ev": "reload"}),
+                Err(_) => return,
+            }
+        };
+        if w.write_all(format!("{out}\n").as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
+    let text = |k: &str| v[k].as_str().unwrap_or("");
+    let peer = Fp::parse(text("peer")).filter(|p| hub.look(|s| s.peer(&p.hex()).is_some()));
+    let error = |e: String| json!({"error": e});
+    match (text("do"), peer) {
+        ("status" | "watch", _) => hub.status(),
+        ("invite", _) => json!({"code": hub.open_invite()}),
+        ("uninvite", _) => {
+            hub.close_invite();
+            json!(true)
+        }
+        ("answer", _) => json!(hub.answer(v["yes"] == true)),
+        ("join", _) => match Code::parse(text("code")) {
+            Some(c) => {
+                let hub = hub.clone();
+                tokio::spawn(async move { hub.join(c).await });
+                json!(true)
+            }
+            None => error("code".into()),
+        },
+        ("send", Some(p)) => match hub.send(p, text("path").as_ref()) {
+            Ok(o) => json!({"id": o.id}),
+            Err(e) => error(e.to_string()),
+        },
+        ("cancel", _) => json!(hub.cancel(text("id"))),
+        ("retry", _) => json!(hub.retry(text("id"))),
+        ("line", Some(p)) => {
+            hub.set_line(p, v["on"] == true);
+            json!(true)
+        }
+        ("nudge", Some(p)) => {
+            hub.nudge(p);
+            json!(true)
+        }
+        ("nudge", None) => {
+            hub.nudge_all();
+            json!(true)
+        }
+        ("folder", Some(p)) => {
+            let d = PathBuf::from(text("path"));
+            if !d.is_absolute() || !d.is_dir() {
+                return error("folder".into());
+            }
+            hub.change(|s| s.peer_mut(&p.hex()).unwrap().folder = Some(d));
+            json!(true)
+        }
+        // this device, or another one: the name belongs to the device and changes on both
+        ("rename", Some(p)) => {
+            hub.rename(p, text("name"), text("pic"));
+            json!(true)
+        }
+        ("rename", None) if v["peer"].is_null() => {
+            let pic = text("pic").to_string();
+            hub.change(|s| {
+                s.name = pcinterlink::names::device(text("name"), &s.name);
+                if !pic.is_empty() {
+                    s.pic = pic
+                }
+            });
+            hub.introduce();
+            json!(true)
+        }
+        ("keep", Some(p)) => json!(hub.set_keep(p, text("mode"))),
+        ("notes", Some(p)) => {
+            hub.want_notes(p, v["on"] == true);
+            json!(true)
+        }
+        // what this device may do here: "control" or "power"
+        ("allow", Some(p)) => json!(hub.allow(p, text("what"), v["on"] == true)),
+        ("power_undo", _) => {
+            hub.power_undo("undone");
+            json!(true)
+        }
+        ("forget", Some(p)) => {
+            hub.forget(p);
+            json!(true)
+        }
+        ("say", Some(p)) if v["msg"]["t"].is_string() => json!(hub.say(p, v["msg"].clone())),
+        _ => error("unknown order or device".into()),
+    }
+}

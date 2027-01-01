@@ -1,0 +1,10 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# everything one after the other: PC with PC, phone with PC, window, app, then the package and the menu entry
+R=$(dirname "$(dirname "$(readlink -f "$0")")"); ok=1
+t() { echo "== $*"; "$@" > "$R/out/last.txt" 2>&1 && echo good || { ok=0; echo BAD; grep -E "FAIL|^e:|BUILD|Error|waited|bad:" "$R/out/last.txt" | head -12 | cut -c1-400; }; grep -E "all good|^PASS" "$R/out/last.txt" | tail -1; }
+mkdir -p "$R/out"
+t python3 "$R/tests/kinds.py"; t "$R/dev/run.sh" cargo test --manifest-path "$R/pc/Cargo.toml"; t "$R/dev/run.sh" cargo build --manifest-path "$R/pc/Cargo.toml"; t "$R/dev/gradle.sh" :core:test :tool:installDist
+t "$R/dev/hard.sh"; t "$R/dev/hard.sh" --phone; t "$R/dev/window.sh"; t "$R/dev/app-test.sh" --rerun
+[ $ok = 1 ] && t "$R/dev/apk.sh" && [ $ok = 1 ] && t "$R/dev/apk.sh" --swap && t "$R/dev/menu.sh"
+echo finished $ok
