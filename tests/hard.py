@@ -917,6 +917,35 @@ def evil_partner():
         assert not left, f'wrote outside: {left}'
 
 
+@test
+def the_phone_app():
+    """A newer app for a phone: to one that closes when it comes this way, as a usual file; never out of an old list."""
+    a, b = duo(); ap = a.dir + '/next.apk'; open(ap, 'wb').write(os.urandom(300_000)); new = '9.0.0'; past = lambda d: json.load(open(d.dir + '/data/state.json'))['past']
+    def hello(v):
+        b.ask('say', peer=a.fp_, msg={'t': 'hello', 'v': 1, 'name': 'Pocket', 'kind': 'phone', 'pic': 'phone', 'port': b.port, 'app': {'version': v, 'own': True}})
+        wait('the PC knows', lambda: (a.peer(b)['app'] or {}).get('version') == v)
+    assert a.ask('phone_app', path=ap, version=new)
+    asked = lambda: a.ask('app_send', peer=b.fp_)['id']
+    for v in ('0.2.0', '0.2.3'):
+        hello(v); a.rules('drop'); id = asked(); assert a.out(id)['app'] is False; a.rules(''); p = arrived(a, b, id, ap); assert os.path.basename(p).startswith(f'PC-Interlink-{new}'), p
+    # one that can take it, but has no room: a sentence, it waits, and nobody asks again by itself
+    small = b.dir + '/small'; os.mkdir(small); sh(f'mount -t tmpfs -o size=200k t {small}'); b.ask('folder', peer=a.fp_, path=small)
+    hello('0.2.4'); id = asked(); wait('no room', lambda: (a.out(id) or {}).get('problem') == 'space'); time.sleep(1)
+    assert a.out(id)['app'] and a.out(id)['problem'] == 'space' and not files(small)
+    old, id = id, asked(); wait('once more, in its place', lambda: a.out(old) is None and (a.out(id) or {}).get('problem') == 'space'); assert len(a.status()['outs']) == 1
+    # any other failure: it leaves the list, and the window can say so
+    a.ask('cancel', id=id); gone = b.dir + '/gone'; os.mkdir(gone); b.ask('folder', peer=a.fp_, path=gone); os.rmdir(gone)
+    id = asked(); wait('it leaves the list', lambda: a.out(id) is None and a.past(id)); assert not a.past(id)['ok'] and a.peer(b)['app_state'] == {'version': new, 'state': 'failed'}, a.peer(b)
+    b.ask('folder', peer=a.fp_, path=b.down); id = asked(); arrived(a, b, id, ap)
+    # it came back and says nothing of itself: not offered
+    b.kill(); wait('away', lambda: not a.on(b)); id = asked(); assert a.out(id)['app']; b.start(); wait('back', lambda: a.on(b)); wait('gone from the list', lambda: a.out(id) is None); assert not a.past(id)['ok']
+    # a list written by 0.2.3, with the app still in it: for this phone, and for an older entry that is off for good
+    b.kill(); a.kill(); f = a.dir + '/data/state.json'; s = json.load(open(f))
+    s['outs'] = [dict(id='ab' * 16, peer=b.fp_, path=ap, name=f'PC-Interlink-{new}.apk', size=300_000, mtime=os.stat(ap).st_mtime_ns, tries=0, problem=None, app=True)]; dead = 'cd' * 32
+    s['peers'].append({**next(p for p in s['peers'] if p['fp'] == b.fp_), 'fp': dead, 'name': 'Pocket before', 'line': False}); s['outs'] += [{**s['outs'][0], 'id': 'cd' * 16, 'peer': dead}, {**s['outs'][0], 'id': 'ef' * 16, 'peer': dead, 'app': False, 'name': 'usual.bin'}]; json.dump(s, open(f, 'w'))
+    n = len(past(b)); a.start(); assert [o['name'] for o in a.status()['outs']] == ['usual.bin'] and any(p['fp'] == dead and p['state'] == 'off' for p in a.status()['peers']); b.start(); wait('both again', lambda: a.on(b)); time.sleep(1); assert len(past(b)) == n
+
+
 if __name__ == '__main__':
     bad = []
     for t in TESTS:

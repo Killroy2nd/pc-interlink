@@ -45,7 +45,11 @@ internal class Receiver(private val hub: Hub, private val peer: String, private 
             }
         } catch (e: Trouble) {
             tell(msg("fail", "id" to id, "why" to e.why))
-            if (e.why != "busy" && e.why != "cancelled") hub.fileEvent(peer, true, id, wish, size, "failed", "why" to e.why)
+            if (e.why != "busy" && e.why != "cancelled") hub.fileEvent(peer, true, id, wish, size, "failed", "why" to e.why, "app" to (app && hub.cfg.renews))
+        } catch (e: Exception) {
+            // whatever it is: it ends this one file, not the app, and the sender does not try it for ever
+            e.printStackTrace()
+            tell(msg("fail", "id" to id, "why" to "bad")); hub.fileEvent(peer, true, id, wish, size, "failed", "why" to "bad", "app" to (app && hub.cfg.renews))
         } finally { over = true }
     }
 
@@ -109,7 +113,7 @@ internal class Receiver(private val hub: Hub, private val peer: String, private 
                     }
                 }
             }
-        } catch (e: IOException) { dropPart(); throw e as? Trouble ?: Trouble("folder") } // do not leave a full disk behind
+        } catch (e: Exception) { dropPart(); throw e as? Trouble ?: Trouble("folder") } // do not leave a full disk behind
         val p = try { shelf.place(r.part, r.name) { to -> hub.change { s -> s.copy(ins = s.ins.map { if (it.peer == peer && it.id == id) it.copy(placing = to) else it }) } } }
         catch (e: IOException) { throw e as? Trouble ?: Trouble("folder") }
         return hub.placed(r, p)
@@ -128,7 +132,7 @@ internal class Outbox(private val hub: Hub, private val peer: String, private va
             while (line.alive) {
                 val seen = hub.fileBell(peer)
                 val job = next() ?: run { hub.waitFiles(peer, seen, 1000); null } ?: continue
-                val e = try { one(job); continue } catch (e: End) { e }
+                val e = try { one(job); continue } catch (e: End) { e } catch (e: InterruptedException) { throw e } catch (e: Exception) { e.printStackTrace(); End('h', "unreadable") }
                 if (!after(job, e)) return
             }
         } catch (_: InterruptedException) { }

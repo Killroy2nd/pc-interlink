@@ -117,7 +117,7 @@ If mDNS does not get through, the address can be typed. The page shows it as eig
 
 ## Newer versions
 
-`app` in `hello` is, from a phone, `{version, own}`: its version, and whether it can renew itself (false in a copy from a store). From a PC it is `{version, phone}`: its own version, and that of the phone app it can hand on, or null. Versions are three numbers, `1.2.3`.
+`app` in `hello` is, from a phone, `{version, own}`: its version, and whether it can renew itself (false in a copy from a store). From a PC it is `{version, phone}`: its own version, and that of the phone app it can hand on, or null. It names one only to a phone with `own` that has 0.2.4 or newer and less than that: the phone apps before 0.2.4 close when a file marked `app` arrives, and again each time it is offered. They get the app as a usual file, without `app`. Versions are three numbers, `1.2.3`.
 
 | Message | Fields | From | Meaning |
 |---|---|---|---|

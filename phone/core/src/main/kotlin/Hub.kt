@@ -145,6 +145,11 @@ class Hub(val cfg: Config, val me: Identity, private val onEvent: (JsonObject) -
         if (l != null) l.stop(Lost.OffHere, "off") else event("line", "peer" to p, "state" to "off", "why" to "off_here")
         rt(p).why = Lost.OffHere
     }
+    /** Halves of files nobody will finish. */
+    fun tidy(which: (In) -> Boolean) {
+        val l = state.ins.filter(which); if (l.isEmpty()) return
+        l.forEach { cfg.shelf.drop(it.part) }; change { s -> s.copy(ins = s.ins.filterNot { i -> l.any { it.peer == i.peer && it.id == i.id } }) }
+    }
     fun forget(p: String) {
         val parts = state.ins.filter { it.peer == p }
         change { s -> s.copy(peers = s.peers.filterNot { it.fp == p }, outs = s.outs.filterNot { it.peer == p }, ins = s.ins.filterNot { it.peer == p }) }
@@ -282,7 +287,7 @@ class Hub(val cfg: Config, val me: Identity, private val onEvent: (JsonObject) -
                 strangers.addLast(s); o
             }
             out?.close()
-            thread("answer") { try { answer(s) } catch (_: IOException) { } finally { known(s); s.close() } }
+            thread("answer") { try { answer(s) } catch (_: Exception) { } finally { known(s); s.close() } }
         }
     }
     private fun known(s: Socket) = synchronized(strangers) { strangers.remove(s) }

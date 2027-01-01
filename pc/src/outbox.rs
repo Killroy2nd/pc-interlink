@@ -59,8 +59,9 @@ impl Outbox {
                 self.rt.files.notified().await;
                 continue;
             };
-            let end = self.one(&job).await;
             let hub = self.hub.clone();
+            let fits = !job.app || job.tries < 3 && hub.app_fits(self.peer, &job.name);
+            let end = if fits { self.one(&job).await } else { End::Fail("cancelled".into()) };
             let ev = |state: &str, more| hub.file_event(&peer, false, &job.id, &job.name, job.size, state, more);
             let edit = |f: &dyn Fn(&mut Out)| {
                 hub.change(|s| {
@@ -85,7 +86,13 @@ impl Outbox {
                 })
             };
             match end {
-                End::Lost => return,
+                End::Lost => {
+                    // whoever closes each time it gets this one is not asked for ever
+                    if job.app {
+                        edit(&|o| o.tries += 1)
+                    }
+                    return;
+                }
                 End::Done(v) => {
                     let place = v["where"].as_str().unwrap_or("").chars().take(300).collect::<String>();
                     over(true, &place);
@@ -110,6 +117,11 @@ impl Outbox {
                         hub.event(json!({"ev": "file_again", "old": job.id, "id": id}));
                     }
                     tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                End::Changed | End::Fail(_) | End::Here(_) if job.app && !matches!(&end, End::Fail(w) if w == "space") => {
+                    over(false, "");
+                    ev("cancelled", json!({"why": "there"}));
+                    hub.app_said(self.peer, &job.name, "failed");
                 }
                 End::Changed | End::Fail(_) | End::Here(_) => {
                     let w = match &end {

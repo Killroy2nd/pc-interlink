@@ -70,8 +70,16 @@ def click(name):
     b.emit('clicked'); run()
 def write(name, t): e = app.win.find('do-' + name); e.set_text(t); run(.05)
 def problems(where):
-    """Too small to hit, or cut off at the edge."""
+    """Too small to hit, or cut off at the edge. On a busy PC a new page is there some time before it is laid out: until then nothing has a height."""
     w = app.win; W = w.get_width()
+    def flat(x):
+        k = x.get_first_child()
+        while k:
+            if isinstance(k, (Gtk.Button, Gtk.Entry)) and k.get_mapped() and k.compute_bounds(w)[1].get_height() < 1 or flat(k): return True
+            k = k.get_next_sibling()
+    t = time.time()
+    while flat(w.over) and time.time() - t < 10: run(.05)
+    if time.time() - t > 1: print(f'    {where}: laid out after {time.time() - t:.1f} s')
     def walk(x):
         if isinstance(x, (Gtk.Button, Gtk.Entry)) and x.get_mapped():
             ok, r = x.compute_bounds(w)
@@ -308,7 +316,7 @@ try:
     hello({'version': '0.1.2', 'own': True}); c.do('phone_app', path=ap, version=M); until('a newer app', lambda: has('New app for Pocket', 'Version ' + M)); app.win._layer('toast', None); shot('36-app-for-phone'); problems('app for the phone')
     check('the phone is told', pc.status()['phone_app'] == M); click('go-home'); check('also on the first page', has('New app for Pocket')); app.win._layer('toast', None); shot('37-app-home'); problems('app on the first page'); click('app-later-' + fp); check('later', not has('New app for Pocket'))
     app.show_page('settings'); click('app-send-' + fp); until('handed over', lambda: any(x['name'] == f'PC-Interlink-{M}.apk' and x['ok'] for x in phone.status()['past']))
-    for st, t in (('ready', 'Say yes there'), ('key', 'another signature'), ('refused', 'not installed'), ('broken', 'damaged')): phone.ask('say', peer=pc.fp_, msg={'t': 'app_state', 'version': M, 'state': st}); until('phone answers ' + st, lambda: has(t))
+    for st, t in (('ready', 'Say yes there'), ('key', 'another signature'), ('refused', 'not installed'), ('broken', 'damaged'), ('failed', 'did not come through')): phone.ask('say', peer=pc.fp_, msg={'t': 'app_state', 'version': M, 'state': st}); until('phone answers ' + st, lambda: has(t))
     n = len(phone.status()['past']); phone.ask('say', peer=pc.fp_, msg={'t': 'app_get'}); until('the phone asks for it', lambda: len(phone.status()['past']) == n + 1)
     open(ap, 'ab').write(b'x'); run(1.1); phone.ask('say', peer=pc.fp_, msg={'t': 'app_get'}); run(1); check('a file that changed is not handed on', len(phone.status()['past']) == n + 1)
     c.do('phone_app', path=ap, version=M); app.win.gave.clear(); hello(None); until('an older app without this', lambda: has('It goes there as a file')); click('app-send-' + fp); until('tells how to open it', lambda: has('Open it there')); c.do('phone_app', path='', version='')

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The background program. The window talks to it over a local socket that only
 //! this user can open: one JSON object per line, both ways.
+use pcinterlink::extras::newer;
 use pcinterlink::hub::{Config, Hub, Timing};
 use pcinterlink::identity::Fp;
 use pcinterlink::{OURS, app, code::Code, near};
@@ -169,12 +170,6 @@ async fn window(hub: Arc<Hub>, c: UnixStream) {
             return;
         }
     }
-}
-
-/// 1.2.3 and nothing else; a word that is none is not newer.
-fn newer(a: &str, b: &str) -> bool {
-    let n = |v: &str| v.split('.').map(|x| x.parse().ok()).collect::<Option<Vec<u32>>>().filter(|l| l.len() == 3);
-    n(a).zip(n(b)).is_some_and(|(a, b)| a > b)
 }
 
 async fn order(hub: &Arc<Hub>, v: &Value) -> Value {

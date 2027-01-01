@@ -40,4 +40,42 @@ class CoreTest {
 
     @Test fun sameWordsAsThePc() = assertEquals(javaClass.getResource("/words.check")!!.readText().trim(),
         Words.of("01".repeat(32), "02".repeat(32), ByteArray(32) { 3 }, ByteArray(32) { 4 }).joinToString(" "))
+
+    private val dir = java.nio.file.Files.createTempDirectory("core").toFile()
+    @AfterTest fun tidy() { dir.deleteRecursively() }
+    private fun me(): Identity {
+        val f = java.io.File(dir, "me.p12"); val w = "only-for-tests"
+        ProcessBuilder(System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-alias", "me", "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=pcinterlink", "-keystore", f.path, "-storetype", "PKCS12", "-storepass", w).redirectErrorStream(true).start().apply { inputStream.readAllBytes(); check(waitFor() == 0) }
+        val k = java.security.KeyStore.getInstance("PKCS12").apply { f.inputStream().use { load(it, w.toCharArray()) } }
+        return Identity(k.getCertificate("me") as java.security.cert.X509Certificate, k.getKey("me", w.toCharArray()) as java.security.PrivateKey)
+    }
+
+    /** Android says no to things a PC answers, with exceptions no file ever throws here. One file fails then, and nothing else. */
+    @Test fun noFailureWhileReceivingLeavesItsFile() {
+        val disk = DiskShelf(dir.toPath().resolve("down"), dir.toPath())
+        fun no(): Nothing = throw SecurityException("getFileStore")
+        val shelves = mapOf("free" to object : Shelf by disk { override fun free(part: String) = no() }, "begin" to object : Shelf by disk { override fun begin(peer: Peer, id: String, name: String) = no() },
+            "place" to object : Shelf by disk { override fun place(part: String, name: String, about: (String) -> Unit) = no() }, "nothing" to disk)
+        val id = me(); val p = "ab".repeat(32); val sha = java.security.MessageDigest.getInstance("SHA-256").digest().hex()
+        for ((what, shelf) in shelves) {
+            val seen = ArrayList<String>(); val said = ArrayList<kotlinx.serialization.json.JsonObject>()
+            val hub = Hub(Config(java.io.File(dir, what), shelf, "Pocket", port = 0, renews = true), id) { e -> synchronized(seen) { if (e.text("ev") == "file") seen += e.text("state") + if (e.text("state") == "failed" && e.yes("app")) ", the app" else "" } }
+            try {
+                hub.change { it.copy(peers = listOf(Peer(p, "Workbench", line = false))) }
+                val r = Receiver(hub, p, "07".repeat(16), "empty.bin", 0, true) { said += it }; r.end(sha)
+                r.run()
+                if (what == "nothing") assertEquals("done", said.last().text("t")) else { assertEquals("fail", said.last().text("t"), what); assertEquals("failed, the app", seen.last(), what) }
+                assertTrue(hub.state.ins.isEmpty() || what == "place", "$what ${hub.state.ins}")
+            } finally { hub.close() }
+        }
+        assertTrue(disk.free(java.io.File(dir, "x").path) > 0)
+    }
+
+    /** These work on a PC and never on Android, so that no other test here can notice them. */
+    @Test fun nothingThatAndroidRefuses() {
+        val src = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "phone") }.first { it.isDirectory }
+        val no = Regex("getFileStore|getFileStores|FileSystems\\.newFileSystem|ProcessHandle|UserPrincipal|AclFile|WatchService|newWatchService|SecurityManager|java\\.awt|javax\\.naming")
+        val files = listOf("core", "app").flatMap { java.io.File(src, "$it/src/main/kotlin").walk().filter { f -> f.extension == "kt" } }; assertTrue(files.size > 15)
+        for (f in files) for ((i, l) in f.readLines().withIndex()) if (!l.trimStart().startsWith("/**")) assertFalse(no.containsMatchIn(l), "${f.name}:${i + 1} $l")
+    }
 }

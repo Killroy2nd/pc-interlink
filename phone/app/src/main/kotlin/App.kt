@@ -103,6 +103,8 @@ object Link {
                 val name = Settings.Global.getString(c.contentResolver, "device_name") ?: Build.MODEL
                 val h = Hub(Config(c.filesDir.resolve("line"), shelf, name, clock = SystemClock::elapsedRealtime, socket = { socket() }, version = c.getString(R.string.version), renews = Updates.on), identity()) { e -> main.post { heard(e) } }
                 shelf.tidy(h.state.outs)
+                // this app's own renewal is asked for anew, not continued; 0.2.3 and older left a half at each try
+                h.tidy { it.part.startsWith("/") && it.placing == null }
                 Updates.start(); main.post { hub = h; h.attentive = screenOn; if (h.state.peers.any { it.line }) LineService.wanted(c) }
             } catch (e: Exception) { android.util.Log.e("PCInterlink", "cannot start", e); main.post { broken = true } }
         }
@@ -155,7 +157,7 @@ object Link {
 
     private fun file(e: JsonObject, p: String) {
         val id = e.text("id"); val mine = e.yes("in"); val f = e.text("name")
-        if (mine && (e.text("place") == Updates.file.path || hub?.state?.incoming(p, id)?.part?.startsWith("/") == true || id == renewing)) {
+        if (mine && (e.text("place") == Updates.file.path || hub?.state?.incoming(p, id)?.part?.startsWith("/") == true || id == renewing || e.yes("app"))) {
             val st = e.text("state"); renewing = if (st == "moving") id else null
             return Updates.heard(p, st, if (st == "moving") (e.count("at") ?: 0).toFloat() / maxOf(1, e.count("size") ?: 1) else null, e.text("place"), e.text("why"))
         }

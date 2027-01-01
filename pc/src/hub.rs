@@ -243,6 +243,10 @@ impl Hub {
         if store.st.peers.iter().any(over) {
             store.change(|s| s.peers.iter_mut().filter(|p| over(p)).for_each(|p| (p.line, p.until) = (false, None)));
         }
+        // an app file is sent when somebody presses for it, not out of a list that outlived this program
+        if store.st.outs.iter().any(|o| o.app) {
+            store.change(|s| s.outs.retain(|o| !o.app));
+        }
         if store.st.name.is_empty() {
             let (n, k) = (names::device(&cfg.name, "My PC"), cfg.kind.clone());
             store.change(|s| (s.name, s.kind) = (n, k));
@@ -357,7 +361,7 @@ impl Hub {
         let o = self.look(|s| s.peer(&p.hex()).cloned()).unwrap_or_default();
         v["want"] = json!({"notes": o.notes, "texts": o.texts});
         v["may"] = json!({"control": o.may_control, "power": o.may_power});
-        v["app"] = json!({"version": crate::app("version"), "phone": self.phone_app().map(|a| a.version)});
+        v["app"] = json!({"version": crate::app("version"), "phone": self.app_for(p)});
         v
     }
     pub fn paired(&self) -> Vec<Fp> {
@@ -642,17 +646,17 @@ impl Hub {
     // ---- files ----
 
     pub fn send(&self, p: Fp, path: &Path) -> io::Result<Out> {
-        self.send_as(p, path, None)
+        self.send_as(p, path, None, false)
     }
     /// `app`: the phone's own app, under this name
-    pub fn send_as(&self, p: Fp, path: &Path, app: Option<String>) -> io::Result<Out> {
+    pub fn send_as(&self, p: Fp, path: &Path, name: Option<String>, app: bool) -> io::Result<Out> {
         let (size, mtime) = outbox::look_at(path)?;
         let o = Out {
             id: hex::encode(pairing::random::<16>()),
             peer: p.hex(),
             path: std::path::absolute(path)?,
-            app: app.is_some(),
-            name: app.unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            app,
+            name: name.unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             size,
             mtime,
             tries: 0,

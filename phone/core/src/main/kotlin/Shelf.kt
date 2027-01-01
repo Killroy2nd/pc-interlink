@@ -61,7 +61,7 @@ class DiskShelf(private val downloads: Path, private val home: Path) : Shelf {
             e is AccessDeniedException || "Read-only" in m || "Permission" in m -> "denied"
             else -> "folder"
         })
-    }
+    } catch (_: SecurityException) { throw Trouble("denied") }
 
     override fun look(ref: String): Look {
         val p = Path.of(ref)
@@ -96,7 +96,8 @@ class DiskShelf(private val downloads: Path, private val home: Path) : Shelf {
             override fun close() = c.close()
         }
     }
-    override fun free(part: String) = plain { Files.getFileStore(Path.of(part).parent).usableSpace }
+    /** Android answers Files.getFileStore with a SecurityException, always. No answer at all: then the writing itself will tell. */
+    override fun free(part: String) = (java.io.File(part).parentFile ?: throw Trouble("folder")).let { if (it.totalSpace == 0L) Long.MAX_VALUE else it.usableSpace }
 
     private fun words(p: Path): Placed {
         val d = p.parent

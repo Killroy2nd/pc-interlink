@@ -346,14 +346,14 @@ class Window(NearPage, Gtk.ApplicationWindow):
         """None, or (newer?, headline, words, can be sent) about the app on this phone."""
         mine, x = self.s['phone_app'], p.get('app')
         if p['kind'] != 'phone' or p['state'] != 'on' or not p.get('v'): return None
-        has = x['version'] if x else '0.1.2'; n = p['name']; say = (p.get('app_state') or {}).get('state') if (p.get('app_state') or {}).get('version') in (mine, '') else None; knows = bool(x and x['own'])
+        has = x['version'] if x else '0.1.2'; n = p['name']; say = (p.get('app_state') or {}).get('state') if (p.get('app_state') or {}).get('version') in (mine, '') else None; knows = bool(x and x['own'] and not release.newer('0.2.4', x['version']))  # earlier ones close when it comes this way, see extras.rs
         if release.newer(has, APP['version']): return False, f'{n} has version {has}', f'That is newer than this PC’s {APP["version"]}. Look for updates here.', False
         if not release.newer(mine, has): return False, f'{n} has version {has}' if x else f'{n} has an older version', 'No newer app for it on this PC.', False
         if any(o['peer'] == p['fp'] and o.get('app') and not o['problem'] for o in self.s['outs']): return True, f'New app for {n}', 'On its way …', False
         why = {'ready': f'Version {mine} is on {n}. Say yes there, Android asks you.', 'refused': f'It was not installed on {n}. You can do it there, in its settings.',
                'key': f'Version {mine} carries another signature than the app on {n}, so Android cannot put it over the old one. Once only: remove the app there, add the phone here again, and take the new app from there. Files it has received stay.',
-               'broken': 'The file arrived damaged.', 'older': f'{n} says that it has a newer one.', 'other': f'{n} says that this is another app.'}.get(say)
-        if why: return True, f'New app for {n}', why, say in ('broken',)
+               'broken': 'The file arrived damaged.', 'older': f'{n} says that it has a newer one.', 'other': f'{n} says that this is another app.', 'failed': 'It did not come through. You can send it once more.'}.get(say)
+        if why: return True, f'New app for {n}', why, say in ('broken', 'failed')
         if self.gave.get(p['fp']) == mine and not knows: return True, f'New app for {n}', f'PC-Interlink-{mine}.apk is on {n}, in the folder for files from this PC. Open it there; Android asks you.', False
         return True, f'New app for {n}', f'Version {mine}, it has {"an older one" if not x else has}. ' + ('Android asks on the phone before it is installed.' if knows else 'It goes there as a file, which you open on the phone.'), True
     def send_app(self, p): self.gave[p['fp']] = self.s['phone_app']; self.c.do('app_send', peer=p['fp'])

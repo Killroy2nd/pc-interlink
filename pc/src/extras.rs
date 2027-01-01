@@ -46,6 +46,16 @@ fn version(v: &Value, k: &str) -> String {
     v[k].as_str().filter(|s| s.len() <= 12 && s.split('.').count() == 3 && s.split('.').all(|n| n.parse::<u16>().is_ok())).unwrap_or("").into()
 }
 
+/// The phone app takes a newer copy of itself over the line from this version on. Earlier ones close
+/// when it arrives, and again each time it is offered: for them it is a usual file, which a person opens.
+const TAKES_APP: &str = "0.2.4";
+
+/// 1.2.3 and nothing else; a word that is none is not newer.
+pub fn newer(a: &str, b: &str) -> bool {
+    let n = |v: &str| v.split('.').map(|x| x.parse().ok()).collect::<Option<Vec<u32>>>().filter(|l| l.len() == 3);
+    n(a).zip(n(b)).is_some_and(|(a, b)| a > b)
+}
+
 fn word(v: &Value, k: &str) -> String {
     v[k].as_str().filter(|s| s.len() <= 16 && s.bytes().all(|b| b.is_ascii_lowercase())).unwrap_or("").into()
 }
@@ -140,6 +150,28 @@ impl Hub {
     pub fn phone_app(&self) -> Option<crate::store::PhoneApp> {
         self.look(|s| s.phone_app.clone()).filter(|a| crate::outbox::look_at(&a.path).is_ok_and(|x| x == (a.size, a.mtime)))
     }
+    /// The version of the app on that phone, if it can take a newer copy of itself over the line.
+    fn takes_app(&self, p: Fp) -> Option<String> {
+        let rt = self.rt(p);
+        let x = rt.extras.lock().unwrap();
+        let a = x.app.as_ref().filter(|a| a["own"] == true)?;
+        a["version"].as_str().filter(|v| !v.is_empty() && !newer(TAKES_APP, v)).map(String::from)
+    }
+    /// What the hello names: only what that phone can take, and newer than what it has.
+    pub fn app_for(&self, p: Fp) -> Option<String> {
+        let has = self.takes_app(p)?;
+        self.phone_app().map(|a| a.version).filter(|v| newer(v, &has))
+    }
+    /// May this waiting app file be offered? Not to a phone that says nothing of itself, or has it meanwhile.
+    pub fn app_fits(&self, p: Fp, name: &str) -> bool {
+        let v = name.strip_prefix("PC-Interlink-").and_then(|n| n.strip_suffix(".apk")).unwrap_or("");
+        self.takes_app(p).is_some_and(|has| newer(v, &has))
+    }
+    pub fn app_said(&self, p: Fp, name: &str, state: &str) {
+        let v = name.strip_prefix("PC-Interlink-").and_then(|n| n.strip_suffix(".apk")).unwrap_or("");
+        self.rt(p).extras.lock().unwrap().app_state = Some(json!({"version": v, "state": state}));
+        self.event(json!({"ev": "app_state", "peer": p.hex()}));
+    }
     /// The window found it, looked inside and says its version.
     pub fn have_app(&self, path: &std::path::Path, v: &Value) -> bool {
         let version = version(v, "version");
@@ -162,7 +194,10 @@ impl Hub {
             return Ok(o.id); // on its way already
         }
         self.rt(p).extras.lock().unwrap().app_state = None;
-        self.send_as(p, &a.path, Some(format!("PC-Interlink-{}.apk", a.version))).map(|o| o.id).map_err(|e| e.to_string())
+        // the one that found no room is replaced by this one
+        self.change(|s| s.outs.retain(|o| !(o.app && o.peer == fp)));
+        let app = self.takes_app(p).is_some();
+        self.send_as(p, &a.path, Some(format!("PC-Interlink-{}.apk", a.version)), app).map(|o| o.id).map_err(|e| e.to_string())
     }
 
     /// Tells all connected devices who we are now.
@@ -178,6 +213,7 @@ impl Hub {
 
     /// What a hello says about the other side: its name, its wishes.
     pub fn introduced(&self, p: Fp, hello: &Value) {
+        let named = self.app_for(p);
         {
             let rt = self.rt(p);
             let mut x = rt.extras.lock().unwrap();
@@ -187,6 +223,10 @@ impl Hub {
                 x.app_state = None
             }
             x.app = app;
+        }
+        // our own hello went out before we knew what is there
+        if self.app_for(p) != named {
+            self.hello_again(p)
         }
         let fp = p.hex();
         let n = crate::pairing::peer_from(hello, p, None);
