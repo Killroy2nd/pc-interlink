@@ -96,6 +96,16 @@ pub struct PhoneApp {
     pub mtime: i64,
 }
 
+/// Another program of this user sent something. The words of a notice are not kept.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Asked {
+    pub at: u64,
+    pub by: String,
+    pub peer: String,
+    /// the name of the file; None: a notice
+    pub file: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct State {
@@ -113,6 +123,9 @@ pub struct State {
     pub off: bool,
     /// the phone app this PC can hand on
     pub phone_app: Option<PhoneApp>,
+    /// other programs of this user may send files and notices, and what they asked for
+    pub programs: bool,
+    pub asked: Vec<Asked>,
     /// how bright the screen was before "dim for the night"
     pub light_before: Option<u64>,
 }

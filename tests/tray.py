@@ -55,6 +55,14 @@ try:
     try: ask('/StatusNotifierItem/Menu', 'com.canonical.dbusmenu', 'Event', '(isvu)', -5, 'clicked', GLib.Variant('s', ''), 0); ask('/StatusNotifierItem/Menu', 'com.canonical.dbusmenu', 'Event', '(isvu)', 9999, 'clicked', GLib.Variant('s', ''), 0)
     except GLib.Error as x: check('unknown numbers', False, x)
     check('unknown numbers do nothing', me.status()['on'] and me.on(phone))
+    pair(me, other); until('two devices', lambda: labels().count('Send a file') == 2)
+    m = menu(); pick = [k[0] for k in m if k[1].get('label') == 'Send a file']; names_ = [k[1]['label'].split('   ')[0] for k in m if '   ' in k[1].get('label', '')]
+    first, second = ({'Pocket__A': phone, 'Porch': other}[x] for x in names_); n = len(called()); news.clear()
+    # the menu is open and shows both; the first device goes, and only then the finger comes down
+    tap = lambda i: ask('/StatusNotifierItem/Menu', 'com.canonical.dbusmenu', 'Event', '(isvu)', i, 'clicked', GLib.Variant('s', ''), 0)
+    me.ask('forget', peer=first.fp_); until('one is gone', lambda: labels().count('Send a file') == 1); tap(pick[0]); time.sleep(.7); check('a click on the one that went does nothing', len(called()) == n, called()[n:])
+    tap(pick[1]); until('a click on the other one hits that one', lambda: called()[n:] == [['--pick', second.fp_]])
+    i = next(k[0] for k in menu() if k[1].get('label') == 'Switch off'); tap(i); wait('off', lambda: me.status()['on'] is False); tap(i); time.sleep(.5); check('"Switch off" pressed twice stays off', me.status()['on'] is False); click('Switch on')
     n = len(signed); name(('ReleaseName', GLib.Variant('(s)', (W,)))); name(('RequestName', GLib.Variant('(su)', (W, 0)))); wait('again', lambda: len(signed) > n); check('the tray restarts: the sign comes back', True)
 except Exception as x:
     import traceback; traceback.print_exc(); bad.append(repr(x))

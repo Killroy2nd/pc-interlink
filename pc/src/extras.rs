@@ -127,6 +127,7 @@ impl Hub {
                 rt.extras.lock().unwrap().app_state = Some(s);
                 self.event(json!({"ev": "app_state", "peer": peer}));
             }
+            "notice_done" => self.notice_done(p, &short(&v, "id", 40), word(&v, "state")),
             "note_gone" => {
                 rt.extras.lock().unwrap().notes.retain(|x| x["id"] != v["id"]);
                 self.event(json!({"ev": "note_gone", "peer": peer, "id": v["id"]}));

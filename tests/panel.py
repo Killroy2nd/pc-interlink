@@ -2,7 +2,7 @@
 """The button in GNOME's quick settings, in a GNOME of its own without a screen: own message bus, own settings, no real desktop.
 
   dev/run.sh python3 tests/panel.py        needs gnome-shell"""
-import json, os, shutil, subprocess, sys, time
+import json, os, shutil, socket, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import net
 from net import Device, ROOT, pair, sh, wait
@@ -57,6 +57,34 @@ def press(word): return js(Q + f"let hit = null; const walk = m => m._getMenuIte
 def shot(name): js(f"const f = Gio.File.new_for_path('{OUT}/{name}.png').replace(null, false, 0, null); const s = new Shell.Screenshot(); await new Promise(r => s.screenshot(false, f, (o, x) => {{ s.screenshot_finish(x); r(); }})); f.close(null); return 1")
 def called(): return [json.loads(l) for l in open(S + '/called')] if os.path.exists(S + '/called') else []
 
+class Fake:
+    """Stands where the program would. close: hangs up at once; answer: one answer, then hangs up; junk; deaf: does not read until `read` is set."""
+    def __init__(self, how):
+        self.how, self.came, self.ended, self.got, self.read = how, [], 0, b'', threading.Event()
+        if os.path.exists(sock): os.remove(sock)
+        self.lines = []; self.s = socket.socket(socket.AF_UNIX); self.s.bind(sock); self.s.listen(8); threading.Thread(target=self.run, daemon=True).start()
+    def run(self):
+        while True:
+            try: c, _ = self.s.accept()
+            except OSError: return
+            self.came.append(time.time()); self.lines.append(c)
+            if self.how == 'answer': c.recv(1000); c.sendall(b'{"re": "watch", "is": {"on": true, "peers": []}}\n')
+            if self.how in ('close', 'answer'): c.close()
+            else: threading.Thread(target=self.talk, args=(c,), daemon=True).start()
+    def talk(self, c):
+        if self.how == 'junk': c.sendall(b'{"re": nonsense\n')
+        else: self.read.wait()
+        try:
+            while d := c.recv(65536): self.got += d
+        except OSError: pass
+        self.ended += 1
+    def end(self):
+        self.s.shutdown(2); self.s.close()
+        for c in self.lines:
+            try: c.shutdown(2)
+            except OSError: pass
+        if os.path.exists(sock): os.remove(sock)
+
 
 try:
     sh_ = shell(); check('this GNOME takes it', panel('--can').returncode == 0, panel('--can').stderr); check('not there yet', state() is None)
@@ -76,7 +104,21 @@ try:
     me.ask('rename', peer=phone.fp_, name='"; rm -rf ~ $(x)'); until('an odd name is only shown', lambda: '$(x)' in state()['sub'])
     deck = Device('Couch Deck', '10.9.0.3', kind='deck'); pair(me, deck); until('two devices', lambda: state()['sub'] == '2 devices'); js(Q + 'b.menu.close(0); b.menu.open(0)'); time.sleep(.5); shot('panel-two')
     js("Main.extensionManager.disableExtension('io.github.killroy2nd.PCInterlink')"); time.sleep(.5); js("Main.extensionManager.enableExtension('io.github.killroy2nd.PCInterlink')"); until('off and on as an extension', lambda: state() and state()['on'])
-    log = [l for l in open(S + '/shell.log') if 'pcinterlink' in l.lower() or 'PC Interlink' in l]; check('no complaints in the log', not log, log[:5])
+    # a program that misbehaves must never hold up the shell
+    os.kill(next(int(p) for p in os.listdir('/proc') if p.isdigit() and open(f'/proc/{p}/comm').read() == 'pcinterlinkd\n' and f'{me.dir}/data'.encode() in open(f'/proc/{p}/cmdline', 'rb').read()), 15); until('program gone', lambda: not state()['on'])
+    def quick(): t = time.time(); return js('return 1') == 1 and time.time() - t < 1
+    f = Fake('close'); time.sleep(16); n = len(f.came); gaps = [b - a for a, b in zip(f.came, f.came[1:])]
+    check('closes at once: a few tries, each later', 3 <= n <= 7 and all(b > a * 1.3 for a, b in zip(gaps, gaps[1:])), gaps); time.sleep(8); check('and then none', len(f.came) == n, len(f.came) - n); check('the shell is quick', quick())
+    js(Q + "b.emit('clicked', 1)"); wait('a press tries again', lambda: len(f.came) > n); f.end()
+    f = Fake('answer'); time.sleep(16); check('answers once and closes: no endless tries either', 3 <= len(f.came) <= 7, len(f.came)); f.end()
+    f = Fake('junk'); wait('came', lambda: f.came); wait('the old line is closed', lambda: f.ended); check('nonsense: the line is closed', True); f.end()
+    f = Fake('deaf'); wait('came', lambda: f.came); P = Q + "const p = b._program; "
+    r = js(P + "for (let i = 0; i < 10; i++) p.ask({do: 'x', i, pad: 'ü'.repeat(100000)}); return p._line.out.length"); check('never reads: orders wait', r and r >= 5, r); check('the shell goes on', quick() and all(quick() for _ in range(5)))
+    f.read.set(); wait('all came', lambda: f.got.count(b'\n') >= 11, 20); l = [json.loads(x) for x in f.got.split(b'\n')[:11]]; check('whole, and in their order', l[0]['do'] == 'watch' and [x['i'] for x in l[1:]] == list(range(10)) and all(len(x['pad']) == 100000 for x in l[1:])); f.end()
+    f = Fake('deaf'); wait('came', lambda: f.came); js(P + "for (let i = 0; i < 40; i++) p.ask({do: 'x', i, pad: 'x'.repeat(100000)}); return 1"); f.read.set(); wait('closed', lambda: f.ended); check('too many orders waiting: the line is given up', True); check('still quick', quick()); f.end()
+    subprocess.Popen([APP + '/pcinterlinkd'], env=env); until('the real one is back', lambda: state()['on'], 20)
+    js("Main.extensionManager.disableExtension('io.github.killroy2nd.PCInterlink')"); time.sleep(.5); check('switched off with a line open', quick())
+    log = [l for l in open(S + '/shell.log') if 'pcinterlink' in l.lower() or 'PC Interlink' in l or 'already disposed' in l]; check('no complaints in the log', not log, log[:5])
     panel('--remove'); check('removed', not os.path.lexists(S + '/data/gnome-shell/extensions/io.github.killroy2nd.PCInterlink') and 'killroy' not in open(S + '/config/glib-2.0/settings/keyfile').read().split('disabled')[0])
 except Exception as x:
     import traceback; traceback.print_exc(); bad.append(repr(x)); print(open(S + '/shell.log').read()[-2500:])

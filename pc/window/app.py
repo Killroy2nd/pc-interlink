@@ -726,7 +726,9 @@ class Window(NearPage, Gtk.ApplicationWindow):
         power = self.switch(self.s.get('on', True), 'switch', lambda on: self.c.do('switch', on=on), APP['name'], 'Off closes every line and stays off after a restart')
         auto = None if place.FLATPAK or not autostart(False) else self.switch(os.path.exists(autostart()), 'autostart', self._autostart, 'Start with the computer', 'The line comes up after you log in, without this window')
         bar = self.switch(panel.here(), 'panel', self._panel, 'Button in the top right menu', 'On and off beside Wi-Fi and Bluetooth. GNOME shows it after you log out and in once') if not place.FLATPAK and (panel.here() or self.gnome) else None
-        f = col(t('This PC'), list_(*[x for x in (power, stay, auto, bar) if x], c='card list'))
+        others = self.switch(self.s['programs'], 'programs', lambda on: self.c.do('programs', on=on), 'Let other programs of mine send files and notices', 'Through the command pcinterlink. What they sent is listed here')
+        asked = [self._pad(box(text(when(x['at']), 'soft num small'), text(f'{x["by"]}: {x["file"] or "a notice"} to {self.name_of(x["peer"])}', 'small', x=True)), 8) for x in reversed(self.s['asked'][-5:])]
+        f = col(t('This PC'), list_(*[x for x in (power, stay, auto, bar, others, *asked) if x], c='card list'))
         d = col(t(f'Stay connected to {p["name"]}'), self.keep_cards(p)) if p else None
         g = text(f'{APP["name"]} {APP["version"]}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')
         h = self.button('First steps', 'first-steps', lambda: self.set(sheet=('steps', None)), c='line')

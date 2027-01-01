@@ -59,4 +59,9 @@ for have, mine, after in (('1.10.0', '1.9.0', '1.10.0'), ('1.9.0', '1.10.0', '1.
     for f, v in (('out/app/app.conf', have), ('app.conf', mine)): open(f'{S}/{f}', 'w').write(f'id=org.example.Try\nname=Try\nversion={v}\n')
     r = subprocess.run([S + '/dev/menu.sh', '--ready'], capture_output=True, text=True, env={'PATH': os.environ['PATH'], 'HOME': T}); assert r.returncode == 0, r.stderr
     assert f'version={after}\n' in open(S + '/out/app/app.conf').read() and ('It stays' in r.stdout) == (have == '1.10.0'), r.stdout
+# ---- the command for scripts: made, never over somebody else's file, and taken away again
+C = T + '/.local/bin/pcinterlink'; go = lambda *a: subprocess.run([S + '/dev/menu.sh', *a], capture_output=True, text=True, env={'PATH': os.environ['PATH'], 'HOME': T})
+assert os.access(C, os.X_OK) and '/out/app/pc/window/command.py' in open(C).read()
+open(C, 'w').write('mine'); assert 'not ours' in go('--ready').stdout and go('--remove').returncode == 0 and open(C).read() == 'mine'
+os.remove(C); go('--ready'); assert os.path.exists(C); go('--remove'); assert not os.path.exists(C) and not os.path.exists(f'{T}/.local/share/applications/org.example.Try.desktop')
 shutil.rmtree(T); print('all good, menu too')

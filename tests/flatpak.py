@@ -11,6 +11,7 @@ me = Device('Unused', '10.9.0.1', desktop=True); me.stop(); H = me.dir; T = H + 
 open(H + '/.config/user-dirs.dirs', 'w').write('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
 env = {**os.environ, **me.env, 'HOME': H, 'XDG_RUNTIME_DIR': RUN, 'WAYLAND_DISPLAY': 'test', 'GSK_RENDERER': 'cairo', 'FLATPAK_TTY_PROGRESS': '0'}
 for k in [k for k in env if k.startswith('XDG_') and k != 'XDG_RUNTIME_DIR' or k.startswith('FLATPAK_')]: del env[k]
+env['XDG_CURRENT_DESKTOP'] = 'KDE'
 weston = subprocess.Popen(['weston', '--backend=headless', '--shell=kiosk', '--width=1280', '--height=800', '--socket=test', '--idle-time=0'], env=env, stdout=open(H + '/weston.log', 'w'), stderr=subprocess.STDOUT); wait('screen', lambda: os.path.exists(RUN + '/test'))
 bad = []; good = 0
 
@@ -57,6 +58,13 @@ try:
     a = make(desk, 'level-04.zip', 5_000_000); desk.ask('send', peer=fp, path=a); until('a file arrives in the real Downloads', lambda: same(a, H + '/Downloads/Workbench/level-04.zip'))
     wait('told', lambda: me.told('AddNotification')); check('notification through the portal', 'level-04.zip' in str(me.told('AddNotification')), str(me.told('AddNotification')[-1])[:200])
     b = H + '/Downloads/capture.png'; open(b, 'wb').write(os.urandom(700_000)); inside(f'win.send(win.peer(), [{b!r}])'); until('a file goes out', lambda: any(same(b, os.path.join(p, f)) for p, _, n in os.walk(desk.down) for f in n)); shot('3-home')
+    # ---- the sign in the tray, from in there
+    from gi.repository import Gio, GLib
+    wait('signs up', lambda: me.told('RegisterStatusNotifierItem')); bus = Gio.DBusConnection.new_for_address_sync(env['DBUS_SESSION_BUS_ADDRESS'], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    who = me.told('RegisterStatusNotifierItem')[-1][-1]; ask = lambda m_, sig, *a_: bus.call_sync(who, '/StatusNotifierItem/Menu', 'com.canonical.dbusmenu', m_, GLib.Variant(sig, a_), None, 0, 5000, None).unpack()
+    menu = lambda: ask('GetLayout', '(iias)', 0, -1, [])[1][2]; labels = lambda: [k[1].get('label') for k in menu()]; press = lambda l: ask('Event', '(isvu)', next(k[0] for k in menu() if k[1].get('label') == l), 'clicked', GLib.Variant('s', ''), 0)
+    check('tray: signed up from inside, with the device', any('Workbench' in (l or '') for l in labels()), labels()); inside("app.show_page('settings')"); press('Open PC Interlink'); until('tray: shows the window', lambda: inside('win.page') == 'home')
+    press('Switch off'); until('tray: switches off', lambda: has('is switched off')); until('the other PC notices', lambda: st() != 'on'); press('Switch on'); until('tray: and on again', lambda: st() == 'on')
     # ---- the remote, as a phone would use it
     phone = Device('Pocket', '10.9.0.3', kind='phone'); click('go-settings'); click('add'); wait('code', lambda: inside('win.code')); phone.ask('join', code=inside('win.code')); until('three words', lambda: has('Same words on both?')); phone.ask('answer', yes=True); click('same'); until('names', lambda: has('What do you call them?')); click('paired')
     inside("app.show_page('remote')"); time.sleep(.5); click('control'); until('asks the portal for pointer and keyboard', lambda: me.told('Start') and inside("win.s['remote']['portal']") == 'ready'); check('limits are said', has('What the Flatpak cannot do')); inside("win._layer('toast', None)"); shot('4-remote'); check('all words can be read there too', inside('dim()') == [], str(inside('dim()')))
@@ -76,7 +84,7 @@ try:
     inside('GLib.timeout_add(100, win.close) and None'); time.sleep(3); check('the Flatpak runs on without the window', app.poll() is None and st() == 'on'); c = make(desk, 'night.bin', 2_000_000); desk.ask('send', peer=fp, path=c); wait('file without window', lambda: same(c, H + '/Downloads/Workbench/night.bin')); check('files arrive without a window', True)
     # ---- a second start finds the running one
     first, app = app, start(plain=False); wait('window again', lambda: inside('bool(win and win.s)', 30) is True, 40); check('the same device, still linked', inside("win.s['me']['fp']") == fp and has('Connected')); check('only one background program', first.poll() is None)
-    # ---- an older one left running is replaced, though it cannot be seen from here
+    # ---- an older one left running is replaced, though it cannot be seen from here, and though the tray's switch told it to stay
     inside("setattr(win.c, 'version', '99.0.0')"); inside('win.c.refresh()'); wait('the older one goes', lambda: first.poll() is not None, 15); check('an older background program makes room', True); until('and the new one is there', lambda: has('Connected'), 20)
     inside("setattr(win.c, 'version', '0')"); inside("win.pref('stay', False)"); inside('GLib.timeout_add(100, win.close) and None'); wait('all ends', lambda: app.poll() is not None, 15); check('without "stay" everything ends with the window', True); wait('line down', lambda: st() != 'on', 15)
     # ---- a desktop that says no

@@ -48,6 +48,34 @@ An older program on the other side ignores the new message. So never wait for an
 
 If the file is missing, the window is closed (or was killed: then the file is old, see `at`).
 
+**Files and notices from your own programs:** the command `pcinterlink`. `install.sh` puts it into `~/.local/bin`, `install.sh --remove` takes it away. (The Flatpak has no such command.)
+
+```
+pcinterlink devices                 # 3f9a21c0  connected      Pocket
+pcinterlink devices --json          # {"allowed": true, "devices": [{"id": "3f9a21c0", "name": "Pocket", "kind": "phone", "connected": true}]}
+pcinterlink send Pocket report.pdf "photo 1.jpg"
+pcinterlink notice 3f9a21c0 "Print is ready" "Page 1 of 1"
+pcinterlink --as "My printer" send Pocket label.pdf
+```
+
+- A device is named by its name or, better in scripts, by its short id: names can change, and two devices can have the same.
+- **It does nothing until you allow it:** Settings, "Let other programs of mine send files and notices", off at first. What was sent stands there, with the program that asked. `--as` says who asks; without it, it is the name of the program that started the command.
+- **This switch is for order, it is no wall.** Every program that runs as your user can reach the local socket below, and your files. It does not protect you from harmful software.
+- If the device is away, **a file waits** and goes by itself later, for as long as PC Interlink runs then. **A notice does not wait.** Notices only go to phones and tablets, cut to 80 and 400 characters, at most 6 a minute. On the phone they have a kind of their own in Android's notification settings, where they can be silenced.
+- If the background program is not running, the command starts it. It ends again after ten quiet minutes, unless you chose that it stays when the window is closed.
+- Done, or a file is waiting: exit code 0 and a sentence. Otherwise one sentence on the error output and
+
+| Code | Meaning |
+|---|---|
+| 2 | wrong order, or a notice without a title |
+| 3 | not allowed in the settings, or PC Interlink is switched off |
+| 4 | nothing linked yet |
+| 5 | no such device, more than one of that name, or a notice to something that is no phone |
+| 6 | the device is not connected (notices only) |
+| 7 | the background program is missing, does not start or is an older version |
+| 8 | a file that is not there, may not be read, or is a folder |
+| 9 | the phone did not show the notice: silenced there, too many, or an app older than 0.2.3 |
+
 **Everything else** goes through the local socket of `pcinterlinkd`, `io.github.killroy2nd.PCInterlink.sock` in `$XDG_RUNTIME_DIR`, for example `{"do": "status"}` and a line break.
 
 - `{"do": "switch", "on": false}` switches everything off: lines closed, no search, no port open, also after a restart of the program. `"on": true` undoes it. With `"stay": true` the program goes on when the window that started it is closed.

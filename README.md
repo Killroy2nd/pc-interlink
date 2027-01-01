@@ -111,6 +111,7 @@ On both: *Add a device*, *Another PC or Steam Deck*. Each shows the other one in
 ## For launchers and scripts
 
 - **Open a page:** `python3 pc/window/app.py --open PAGE` with `home`, `files`, `messages`, `remote`, `connection` or `settings`. If the window is open already, that one shows the page. It only shows: nothing is sent, started or confirmed this way, and an unknown page is `home`.
+- **Send a file or a notice from a script:** `pcinterlink send Pocket report.pdf`, `pcinterlink notice Pocket "Print is ready"`. Off until you allow it in the settings. All of it: [docs/build-on-it.md](docs/build-on-it.md#from-a-launcher-or-a-script).
 - **The state in one line:** while the window is open, `~/.local/share/pc-suite/status/connect.json` says how things are, without any names. What stands in it: [docs/build-on-it.md](docs/build-on-it.md#from-a-launcher-or-a-script).
 
 ## What the phone app asks for, and why
@@ -208,6 +209,7 @@ dev/drag.sh                                  # real drags over the window, in GN
 dev/app-test.sh                              # the phone app in a pretend Android (Robolectric)
 dev/hard.sh                                  # PC with PC: cut lines, sleep, full disks, liars
 dev/hard.sh --phone                          # the phone's code with the PC program
+dev/run.sh python3 tests/program.py          # the command for scripts, with two devices of the same name
 dev/window.sh                                # the PC window, used like a person would
 dev/run.sh python3 tests/deck.py             # the same on a screen like a Steam Deck's, linking two PCs
 dev/run.sh python3 tests/colors.py           # can every text be read, in both looks?

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -22,6 +22,8 @@ fn env(k: &str) -> Option<String> {
 }
 
 static QUIT: Notify = Notify::const_new();
+static QUIET: AtomicU64 = AtomicU64::new(0);
+static LAST: AtomicU64 = AtomicU64::new(0);
 
 fn main() -> io::Result<()> {
     let home = PathBuf::from(env("HOME").unwrap_or("/".into()));
@@ -64,6 +66,8 @@ fn main() -> io::Result<()> {
             "--socket" => socket = v.into(),
             "--name" => cfg.name = v,
             "--kind" => cfg.kind = v,
+            // started by a command: ends by itself after so many seconds without an order, a window or a moving file
+            "--quiet-end" => QUIET.store(v.parse().map_err(|_| usage(&k))?, Relaxed),
             "--port" => cfg.port = v.parse().map_err(|_| usage(&k))?,
             // only for tests
             "--idle-ms" => cfg.timing.idle = ms()?,
@@ -89,8 +93,14 @@ async fn run(cfg: Config, socket: PathBuf) -> io::Result<()> {
     rustix::process::umask(old);
     let l = l?;
     let (mut term, mut int) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+    LAST.store(pcinterlink::now(), Relaxed);
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
+            _ = tick.tick(), if QUIET.load(Relaxed) > 0 => {
+                if hub.watchers.load(Relaxed) > 0 || hub.busy() { LAST.store(pcinterlink::now(), Relaxed) }
+                if pcinterlink::now().saturating_sub(LAST.load(Relaxed)) >= QUIET.load(Relaxed) { break }
+            }
             c = l.accept() => if let Ok((c, _)) = c { tokio::spawn(window(hub.clone(), c)); },
             _ = term.recv() => break,
             _ = int.recv() => break,
@@ -161,14 +171,22 @@ async fn window(hub: Arc<Hub>, c: UnixStream) {
     }
 }
 
+/// 1.2.3 and nothing else; a word that is none is not newer.
+fn newer(a: &str, b: &str) -> bool {
+    let n = |v: &str| v.split('.').map(|x| x.parse().ok()).collect::<Option<Vec<u32>>>().filter(|l| l.len() == 3);
+    n(a).zip(n(b)).is_some_and(|(a, b)| a > b)
+}
+
 async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
     let text = |k: &str| v[k].as_str().unwrap_or("");
     let peer = Fp::parse(text("peer")).filter(|p| hub.look(|s| s.peer(&p.hex()).is_some()));
     let error = |e: String| json!({"error": e});
+    LAST.store(pcinterlink::now(), Relaxed);
     match (text("do"), peer) {
         ("status" | "watch", _) => hub.status(),
         // the last window closes; only if a window started this program
-        ("quit", _) if OURS.load(Relaxed) => {
+        // or a newer window, which then starts its own: that holds whoever wanted this one to stay
+        ("quit", _) if OURS.load(Relaxed) || newer(text("newer"), pcinterlink::app("version")) => {
             QUIT.notify_one();
             json!(true)
         }
@@ -229,6 +247,13 @@ async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
             Ok(id) => json!({"id": id}),
             Err(e) => error(e),
         },
+        // from another program, see pc/window/command.py
+        ("programs", _) => {
+            hub.change(|s| s.programs = v["on"] == true);
+            json!(true)
+        }
+        ("program_send", Some(p)) => hub.program_send(text("by"), p, text("path")),
+        ("program_notice", Some(p)) => hub.program_notice(text("by"), p, text("title"), text("text")).await,
         ("cancel", _) => json!(hub.cancel(text("id"))),
         ("retry", _) => json!(hub.retry(text("id"))),
         ("line", Some(p)) => {
@@ -293,5 +318,12 @@ async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
         }
         ("say", Some(p)) if v["msg"]["t"].is_string() => json!(hub.say(p, v["msg"].clone())),
         _ => error("unknown order or device".into()),
+    }
+}
+
+#[test]
+fn a_newer_window() {
+    for (a, b, yes) in [("0.3.0", "0.2.9", true), ("0.2.10", "0.2.9", true), ("0.2.3", "0.2.3", false), ("0.2.2", "0.2.3", false), ("", "0.2.3", false), ("99", "0.2.3", false), ("9.x.1", "0.2.3", false)] {
+        assert_eq!(newer(a, b), yes, "{a} {b}");
     }
 }

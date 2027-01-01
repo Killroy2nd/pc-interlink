@@ -13,6 +13,7 @@ pub mod outbox;
 pub mod pace;
 pub mod pairing;
 pub mod bright;
+pub mod programs;
 pub mod remote;
 pub mod session;
 pub mod store;

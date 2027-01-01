@@ -178,6 +178,8 @@ pub struct Hub {
     /// what is open to the network while switched on
     open: Mutex<Option<Open>>,
     pub remote: crate::remote::Remote,
+    /// notices a phone has not confirmed yet
+    pub notices: Mutex<HashMap<String, (Fp, tokio::sync::oneshot::Sender<String>)>>,
     pub bright: crate::bright::Bright,
 }
 
@@ -260,6 +262,7 @@ impl Hub {
             events: broadcast::channel(4096).0,
             serial: AtomicU64::new(1),
             watchers: AtomicU64::new(0),
+            notices: Default::default(),
             strangers: Default::default(),
             file_locks: Default::default(),
             remote: Default::default(),
@@ -789,7 +792,7 @@ impl Hub {
         let unsaved = self.store.lock().unwrap().unsaved;
         let near = self.near_status();
         self.look(|s| json!({"version": crate::app("version"), "on": !off, "phone_app": s.phone_app.as_ref().map(|a| &a.version), "me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
-            "peers": peers, "outs": s.outs, "ins": s.ins, "past": s.past, "log": s.log, "unsaved": unsaved, "near": near, "remote": self.remote_status()}))
+            "peers": peers, "outs": s.outs, "ins": s.ins, "past": s.past, "log": s.log, "programs": s.programs, "asked": s.asked, "unsaved": unsaved, "near": near, "remote": self.remote_status()}))
     }
 }
 

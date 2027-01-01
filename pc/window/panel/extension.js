@@ -14,25 +14,34 @@ const ID = 'io.github.killroy2nd.PCInterlink', NAME = 'PC Interlink';
 const line_of = (from, stop) => new Promise((ok, no) => from.read_line_async(GLib.PRIORITY_DEFAULT, stop, (_s, r) => { try { ok(from.read_line_finish_utf8(r)[0]); } catch (e) { no(e); } }));
 const connect = (path, stop) => new Promise((ok, no) => { const c = new Gio.SocketClient(); c.connect_async(Gio.UnixSocketAddress.new(path), stop, (_s, r) => { try { ok(c.connect_finish(r)); } catch (e) { no(e); } }); });
 
-/** The line to the background program. Waits for its socket to appear instead of asking again and again. */
+const write = (to, bytes, stop) => new Promise((ok, no) => to.write_bytes_async(bytes, GLib.PRIORITY_DEFAULT, stop, (_s, r) => { try { ok(to.write_bytes_finish(r)); } catch (e) { no(e); } }));
+const TRIES = 6, WAITING = 20, STOOD = 10; // new tries in a row, orders that may wait, seconds after which a line counts as good
+
+/** The line to the background program. Waits for its socket to appear instead of asking again and again.
+ *  Nothing in here may make the shell wait, whatever the program does. */
 class Program {
     constructor(folder, heard) {
-        this._folder = folder; this._heard = heard; this._stop = new Gio.Cancellable(); this.state = null;
+        this._folder = folder; this._heard = heard; this._tries = 0; this.state = null;
         this._path = GLib.build_filenamev([GLib.get_user_runtime_dir(), `${ID}.sock`]);
         this._watch = Gio.File.new_for_path(this._path).monitor_file(Gio.FileMonitorFlags.NONE, null);
-        this._watch.connect('changed', (_m, _f, _o, kind) => { if (kind === Gio.FileMonitorEvent.CREATED) this._soon(); });
+        this._watch.connect('changed', (_m, _f, _o, kind) => { if (kind === Gio.FileMonitorEvent.CREATED) this._afresh(); });
         this._connect();
     }
-    _soon(tries = 5) {
+    /** There is a reason to hope again: a new socket, or somebody pressed the button. */
+    _afresh() { this._tries = 0; this._soon(); }
+    /** Each time later than before, and then no more. */
+    _soon() {
         if (this._later) GLib.source_remove(this._later);
-        this._later = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => { this._later = 0; this._connect(tries); return GLib.SOURCE_REMOVE; });
+        this._later = 0;
+        if (this._tries >= TRIES || !GLib.file_test(this._path, GLib.FileTest.EXISTS)) return;
+        this._later = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200 << this._tries++, () => { this._later = 0; this._connect(); return GLib.SOURCE_REMOVE; });
     }
-    async _connect(tries = 0) {
-        if (this._line || this._trying) return;
-        const stop = this._stop; this._trying = true;
+    async _connect() {
+        if (this._stop) return;
+        const stop = this._stop = new Gio.Cancellable(); let line = null, since = 0;
         try {
-            const line = await connect(this._path, stop);
-            this._line = line; this._trying = false;
+            line = await connect(this._path, stop);
+            this._line = {to: line.get_output_stream(), out: [], stop};
             const from = new Gio.DataInputStream({base_stream: line.get_input_stream()});
             this.ask({do: 'watch', brief: true});
             if (this._want) { this._want = false; this.ask({do: 'switch', on: true, stay: true}); }
@@ -41,23 +50,39 @@ class Program {
                 if (text === null) break;
                 const v = JSON.parse(text);
                 if (v.ev === 'brief') this._now(v); else if (v.re === 'watch') this._now(v.is);
+                since ||= GLib.get_monotonic_time();
             }
-        } catch (e) {
-            this._trying = false;
-            if (stop.is_cancelled()) return;
-            if (!this._line && tries > 0) this._soon(tries - 1);
-        }
-        if (stop.is_cancelled()) return;
-        if (this._line) { this._line = null; this._now(null); this._soon(3); }
+        } catch { }
+        // whatever ended it: this line is closed before there is another one
+        stop.cancel(); this._stop = this._line = null;
+        try { line?.get_socket().close(); } catch { }
+        if (this.over) return;
+        if (since && GLib.get_monotonic_time() - since > STOOD * 1e6) this._tries = 0;
+        if (this.state) this._now(null);
+        this._soon();
     }
     _now(s) { this.state = s; this._heard(); }
+    /** Orders go out one after the other, in their order. */
     ask(o) {
-        try { this._line?.get_output_stream().write_all(`${JSON.stringify(o)}\n`, null); } catch (e) { logError(e, NAME); }
+        const line = this._line;
+        if (!line) return;
+        line.out.push(new GLib.Bytes(new TextEncoder().encode(`${JSON.stringify(o)}\n`)));
+        if (line.out.length > WAITING) line.stop.cancel(); // it does not listen any more
+        else if (line.out.length === 1) this._write(line);
+    }
+    async _write(line) {
+        try {
+            while (line.out.length) {
+                let left = line.out[0];
+                while (left.get_size()) { const n = await write(line.to, left, line.stop); left = GLib.Bytes.new_from_bytes(left, n, left.get_size() - n); }
+                line.out.shift();
+            }
+        } catch { line.stop.cancel(); }
     }
     get on() { return this.state?.on ?? false; }
     switch(on) {
         if (this._line) this.ask({do: 'switch', on, stay: true});
-        else if (on) { this._want = true; this.run(['pcinterlinkd']); }
+        else if (on) { this._want = true; this.run(['pcinterlinkd']); this._afresh(); }
     }
     /** Always a program of this app itself, with words that are checked; nothing goes through a shell. */
     run([what, ...more]) {
@@ -65,8 +90,8 @@ class Program {
         try { Gio.Subprocess.new(what.endsWith('.py') ? ['/usr/bin/python3', f, ...more] : [f, ...more], Gio.SubprocessFlags.NONE); } catch (e) { Main.notifyError(NAME, e.message); }
     }
     end() {
-        this._stop.cancel(); this._watch.cancel(); if (this._later) GLib.source_remove(this._later);
-        this._line?.close(null); this._line = null;
+        this.over = true; this._watch.cancel(); if (this._later) GLib.source_remove(this._later);
+        this._later = 0; this._stop?.cancel(); this._line = null;
     }
 }
 
@@ -83,8 +108,8 @@ const Button = GObject.registerClass(class PcInterlinkButton extends QuickMenuTo
         this.subtitle = !on ? 'Off' : there.length === 1 ? there[0].name : there.length ? `${there.length} devices` : peers.length ? 'Nobody connected' : 'No device yet';
         const words = p => p.state === 'on' ? p.battery ? `${p.battery.pct} %${p.battery.charging ? ', charging' : ''}` : 'Connected' : p.state === 'trying' ? 'Looking for it' : 'Not connected';
         this.menu.setHeader(this.gicon, NAME, !on ? 'Off. Nothing is open to the network' : peers.length === 1 ? `${peers[0].name}   ${words(peers[0])}` : this.subtitle);
-        const open = this.menu.isOpen, now = JSON.stringify([on, peers, [...this._rings], this._choice.sign]);
-        if (now === this._shown && open) return;
+        const now = JSON.stringify([on, peers, [...this._rings]]);
+        if (now === this._shown) return;
         this._shown = now; this.menu.removeAll();
         for (const p of on ? peers : []) {
             let into = this.menu;
@@ -93,7 +118,9 @@ const Button = GObject.registerClass(class PcInterlinkButton extends QuickMenuTo
             into.addAction('Send a file', () => this._program.run(['app.py', '--pick', p.fp]));
             const ring = into.addAction(this._rings.has(p.fp) ? 'Stop ringing' : 'Ring', () => {
                 const go = !this._rings.has(p.fp); this._rings[go ? 'add' : 'delete'](p.fp);
-                this._program.ask({do: 'say', peer: p.fp, msg: {t: 'ring', on: go}}); this.show_(this._program.state);
+                this._program.ask({do: 'say', peer: p.fp, msg: {t: 'ring', on: go}});
+                // not now: it would take away the very line that was just pressed
+                Promise.resolve().then(() => { if (!this._program.over) this.show_(this._program.state); });
             });
             ring.setSensitive(p.state === 'on'); if (p.state !== 'on') this._rings.delete(p.fp);
         }

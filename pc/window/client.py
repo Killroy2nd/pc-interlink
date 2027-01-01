@@ -111,7 +111,7 @@ class Client:
                 if self.ended is None: os.kill(pid, signal.SIGTERM)
                 self.ended = pid
         except (GLib.Error, OSError) as e:
-            if place.FLATPAK and self.ended is None: self.ended = -1; self.ask('quit')  # started by an earlier window in walls of its own: not ours to stop, but it listens
+            if place.FLATPAK and self.ended is None: self.ended = -1; self.ask('quit', newer=self.version)  # started by an earlier window in walls of its own: not ours to stop, but it listens
             else: print('the older background program stays:', e)
         return False
 

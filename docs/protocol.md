@@ -140,6 +140,8 @@ If mDNS does not get through, the address can be typed. The page shows it as eig
 | `note_gone` | `id` | phone | it is gone there, or may not be shown any more |
 | `note_answer` | `id`, `text` | PC | answer it |
 | `note_close` | `id` | PC | remove it on the phone |
+| `notice` | `id`, `title`, `text` | PC | show this: words of a program on the PC. Cut to 80 and 400 characters, at most 6 a minute |
+| `notice_done` | `id`, `state` | phone | `shown`, `off` (silenced on the phone) or `many` (more than 6 in a minute, not shown) |
 
 ## Text messages
 

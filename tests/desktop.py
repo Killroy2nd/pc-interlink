@@ -34,6 +34,10 @@ def login(_c, _s, _p, _i, name, a, inv):
 serve('/org/freedesktop/login1', '<interface name="org.freedesktop.login1.Manager">' + ''.join(m(n, 'b') for n in ('PowerOff', 'Reboot', 'Suspend')) + ''.join(m(n, '', 's') for n in ('CanPowerOff', 'CanReboot', 'CanSuspend')) + '</interface>', login)
 serve('/org/freedesktop/login1/session/auto', '<interface name="org.freedesktop.login1.Session">' + m('Lock') + m('SetBrightness', 's s u') + '</interface>', login); own('org.freedesktop.login1')
 
+# ---- the tray
+def tray(_c, sender, _p, _i, name, a, inv): told(name, a.unpack()[0], sender); inv.return_value(None)
+serve('/StatusNotifierWatcher', '<interface name="org.kde.StatusNotifierWatcher">' + m('RegisterStatusNotifierItem', 's') + '</interface>', tray); own('org.kde.StatusNotifierWatcher')
+
 # ---- players
 class Player:
     def __init__(s, n, name, songs, state):

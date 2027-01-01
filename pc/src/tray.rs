@@ -18,7 +18,7 @@ const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/StatusNotifierItem/Menu";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Do {
     Nothing,
     Switch(bool),
@@ -28,6 +28,7 @@ enum Do {
 }
 #[derive(Clone, PartialEq, Debug)]
 struct Line {
+    id: i32,
     words: String,
     act: Do,
     on: bool,
@@ -35,12 +36,18 @@ struct Line {
     gap: bool,
 }
 
-/// The menu as one plain list: the number of a line is its place, from 1.
-fn lines(b: &Json, ringing: &[Fp]) -> Vec<Line> {
-    let line = |w: &str, act: Do, on: bool| Line { words: w.into(), act, on, gap: false };
-    let gap = || Line { words: String::new(), act: Do::Nothing, on: false, gap: true };
+/// A number belongs to one device and one action and is never given to another: a click in a menu that
+/// was drawn a moment ago does what stood there, or nothing.
+type Ids = HashMap<(Do, Option<Fp>, bool), i32>;
+
+/// The menu as one plain list.
+fn lines(b: &Json, ringing: &[Fp], ids: &mut Ids) -> Vec<Line> {
+    let mut put = |w: &str, act: Do, of: Option<Fp>, on: bool, gap: bool| {
+        let next = ids.len() as i32 + 1;
+        Line { id: *ids.entry((act.clone(), of, gap)).or_insert(next), words: w.into(), act, on, gap }
+    };
     let on = b["on"] == true;
-    let mut l = vec![line(if on { "Switch off" } else { "Switch on" }, Do::Switch(!on), true), gap()];
+    let mut l = vec![put(if on { "Switch off" } else { "Switch on" }, Do::Switch(!on), None, true, false), put("", Do::Nothing, None, false, true)];
     for p in b["peers"].as_array().into_iter().flatten().filter(|_| on) {
         let Some(fp) = p["fp"].as_str().and_then(Fp::parse) else { continue };
         let there = p["state"] == "on";
@@ -49,13 +56,13 @@ fn lines(b: &Json, ringing: &[Fp]) -> Vec<Line> {
             (true, None) => "Connected".into(),
             _ => "Not connected".into(),
         };
-        l.push(line(&format!("{}   {more}", p["name"].as_str().unwrap_or("")), Do::Nothing, false));
-        l.push(line("Send a file", Do::Pick(fp), true));
+        l.push(put(&format!("{}   {more}", p["name"].as_str().unwrap_or("")), Do::Nothing, Some(fp), false, false));
+        l.push(put("Send a file", Do::Pick(fp), None, true, false));
         let rings = ringing.contains(&fp);
-        l.push(line(if rings { "Stop ringing" } else { "Ring" }, Do::Ring(fp, !rings), there));
-        l.push(gap());
+        l.push(put(if rings { "Stop ringing" } else { "Ring" }, Do::Ring(fp, !rings), None, there, false));
+        l.push(put("", Do::Nothing, Some(fp), false, true));
     }
-    l.push(line(&format!("Open {}", crate::app("name")), Do::Open, true));
+    l.push(put(&format!("Open {}", crate::app("name")), Do::Open, None, true, false));
     l
 }
 /// A single underscore would mark a key in the menu.
@@ -73,7 +80,7 @@ struct Shared {
 }
 impl Shared {
     fn line(&self, id: i32) -> Option<Line> {
-        self.now.lock().unwrap().1.get(usize::try_from(id).ok()?.checked_sub(1)?).cloned()
+        self.now.lock().unwrap().1.iter().find(|l| l.id == id).cloned()
     }
     fn act(&self, a: Do) {
         match a {
@@ -184,14 +191,14 @@ impl Menu {
     }
     fn get_layout(&self, parent: i32, _depth: i32, _names: Vec<String>) -> (u32, (i32, Props, Vec<OwnedValue>)) {
         let (n, l) = self.0.now.lock().unwrap().clone();
-        let kid = |i: usize, x: &Line| {
-            let s = Structure::builder().add_field(i as i32 + 1).add_field(props(x)).add_field(Vec::<Value>::new()).build().ok()?;
+        let kid = |x: &Line| {
+            let s = Structure::builder().add_field(x.id).add_field(props(x)).add_field(Vec::<Value>::new()).build().ok()?;
             Value::from(s).try_to_owned().ok()
         };
         if parent != 0 {
             return (n, (parent, self.0.line(parent).map(|l| props(&l)).unwrap_or_default(), vec![]));
         }
-        (n, (0, HashMap::from([("children-display".to_string(), Value::Str(Str::from_static("submenu")))]), l.iter().enumerate().filter_map(|(i, x)| kid(i, x)).collect()))
+        (n, (0, HashMap::from([("children-display".to_string(), Value::Str(Str::from_static("submenu")))]), l.iter().filter_map(kid).collect()))
     }
     fn get_group_properties(&self, ids: Vec<i32>, _names: Vec<String>) -> Vec<(i32, Props)> {
         ids.into_iter().filter_map(|i| Some((i, props(&self.0.line(i)?)))).collect()
@@ -240,7 +247,8 @@ pub fn start(hub: &Arc<Hub>) {
 }
 async fn run(hub: Arc<Hub>) -> zbus::Result<()> {
     let mut events = hub.watch();
-    let s = Arc::new(Shared { now: Mutex::new((1, lines(&hub.brief(), &[]))), hub: hub.clone(), ringing: Default::default() });
+    let mut ids = Ids::new();
+    let s = Arc::new(Shared { now: Mutex::new((1, lines(&hub.brief(), &[], &mut ids))), hub: hub.clone(), ringing: Default::default() });
     let c = Connection::session().await?;
     c.object_server().at(ITEM, Item(s.clone())).await?;
     c.object_server().at(MENU, Menu(s.clone())).await?;
@@ -266,7 +274,7 @@ async fn run(hub: Arc<Hub>) -> zbus::Result<()> {
                 }
                 let b = hub.brief();
                 s.ringing.lock().unwrap().retain(|r| b["peers"].as_array().into_iter().flatten().any(|p| p["state"] == "on" && p["fp"] == r.hex().as_str()));
-                let new = lines(&b, &s.ringing.lock().unwrap());
+                let new = lines(&b, &s.ringing.lock().unwrap(), &mut ids);
                 let n = {
                     let mut now = s.now.lock().unwrap();
                     if now.1 == new { continue }
@@ -287,11 +295,23 @@ mod tests {
     fn the_menu() {
         let fp = "a".repeat(64);
         let b = json!({"on": true, "peers": [{"fp": fp, "name": "My_Phone", "state": "on", "battery": {"pct": 82}}]});
-        let l = lines(&b, &[]);
+        let ids = &mut Ids::new();
+        let l = lines(&b, &[], ids);
         assert_eq!(l.iter().map(|l| l.words.as_str()).collect::<Vec<_>>(), ["Switch off", "", "My_Phone   82 %", "Send a file", "Ring", "", "Open PC Interlink"]);
         assert_eq!(props(&l[2])["label"], Value::from("My__Phone   82 %"));
-        assert_eq!(lines(&b, &[Fp::parse(&fp).unwrap()])[4].act, Do::Ring(Fp::parse(&fp).unwrap(), false));
-        let off = lines(&json!({"on": false, "peers": [{"fp": fp, "name": "x", "state": "off"}]}), &[]);
+        assert_eq!(lines(&b, &[Fp::parse(&fp).unwrap()], ids)[4].act, Do::Ring(Fp::parse(&fp).unwrap(), false));
+        let off = lines(&json!({"on": false, "peers": [{"fp": fp, "name": "x", "state": "off"}]}), &[], ids);
         assert_eq!(off.iter().filter(|l| !l.gap).map(|l| l.act.clone()).collect::<Vec<_>>(), [Do::Switch(true), Do::Open]);
+        // one goes, one comes: no number changes its meaning
+        let peer = |c: &str| json!({"fp": c.repeat(64), "name": c, "state": "on"});
+        let mut seen: HashMap<i32, (Do, Option<String>)> = HashMap::new();
+        for who in [vec!["a", "b"], vec!["b"], vec!["c", "b"], vec!["b", "a"], vec![]] {
+            let l = lines(&json!({"on": true, "peers": who.iter().map(|w| peer(w)).collect::<Vec<_>>()}), &[], ids);
+            assert_eq!(l.iter().map(|l| l.id).collect::<std::collections::HashSet<_>>().len(), l.len());
+            for x in l {
+                let now = (x.act.clone(), (x.act == Do::Nothing).then(|| x.words.clone()));
+                assert_eq!(seen.entry(x.id).or_insert(now.clone()), &now);
+            }
+        }
     }
 }

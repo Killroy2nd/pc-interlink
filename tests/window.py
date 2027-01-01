@@ -241,6 +241,10 @@ try:
     from gi.repository import GLib as G_; k = G_.KeyFile(); k.load_from_file(f, 0); check('the entry names the program, letter by letter', G_.shell_parse_argv(k.get_string('Desktop Entry', 'Exec').replace('%%', '%'))[1] == ['/odd "$place"/100%/pcinterlinkd']); shot('settings-computer'); click('autostart'); run(.2); check('and off again', not os.path.exists(f)); A.autostart = own
     app.pick_for('f' * 64); run(.2); check('an unknown device opens nothing', app.win.page == 'settings')
     chosen = []; was = app.win.choose; app.win.choose = lambda: chosen.append(app.win.pick); app.pick_for(phone.fp_); run(.2); check('from the panel: the question which files, for that device', chosen == [phone.fp_] and app.win.page == 'files'); app.win.choose = was
+    # other programs of this user: refused, allowed, seen
+    app.show_page('settings'); check('other programs may do nothing at first', 'error' in pc.ask('program_notice', by='PC Print', peer=phone.fp_, title='x', text='') and not app.win.find('do-programs').on)
+    click('programs'); until('allowed', lambda: pc.status()['programs']); pc.ask('program_send', by='PC Print', peer=phone.fp_, path=make(pc, 'label.pdf', 10)); pc.ask('program_notice', by='backup', peer=phone.fp_, title='Done', text='')
+    until('the list says who sent what to whom', lambda: has('PC Print: label.pdf to Pocket', 'backup: a notice to Pocket')); problems('other programs'); run(1); app.win._layer('toast', None); run(.3); v = app.win.scroll.get_vadjustment(); v.set_value(v.get_upper()); shot('settings-programs'); click('programs'); until('and off', lambda: not pc.status()['programs'])
     for k in ('hour', 'always', 'home'): app.show_page('connection'); click('keep-' + k); run(.1)
     for k in ('home', 'always'): click('keep-' + k)
     app.show_page('settings'); click('theme-light'); click('folder-' + fp); click('to-1'); run(.3); f = pc.peer(phone)['folder']; anew()

@@ -123,6 +123,16 @@ class AppTest {
         tap("Workbench"); until("Connection"); shot("15-connection"); scroll("For one hour"); tap("For one hour"); until("hour on both") { pc.state.peers[0].keep == "hour" }
         scroll("Turn off now"); tap("Turn off now"); top(); until("You turned the line off"); shot("16-turned-off"); tap("Turn on again"); until("on again") { Link.isOn(it_) && pc.isOn(me) }
         // ---- text messages, with pretend ones in Android's own list
+        // words from a program on the PC
+        run {
+            val nm = r.activity.getSystemService(android.app.NotificationManager::class.java); val shown = { Shadows.shadowOf(nm).allNotifications.filter { it.channelId == "pc" } }
+            fun done(id: String) = events.mapNotNull { it["msg"] as? JsonObject }.lastOrNull { it.text("t") == "notice_done" && it.text("id") == id }?.text("state")
+            pc.say(me, msg("notice", "id" to "n0", "title" to "Print is\nready", "text" to "y".repeat(900))); until("shown") { done("n0") == "shown" }
+            val n = shown().single().extras; assertEquals("Print is ready", n.getCharSequence("android.title").toString()); assertEquals(400, n.getCharSequence("android.text")!!.length)
+            pc.say(me, msg("notice", "id" to "e", "title" to " ")); repeat(7) { pc.say(me, msg("notice", "id" to "m$it", "title" to "again $it")) }; until("held back") { done("m6") != null }
+            assertEquals(listOf("shown", "shown", "shown", "shown", "shown", "many", "many"), (0..6).map { done("m$it") }); assertEquals(6, shown().size); assertNotEquals("shown", done("e"))
+            Shadows.shadowOf(nm).setNotificationsEnabled(false); pc.say(me, msg("notice", "id" to "q", "title" to "silent")); until("silenced") { done("q") == "off" }; Shadows.shadowOf(nm).setNotificationsEnabled(true); nm.cancelAll()
+        }
         val me_ = Shadows.shadowOf(r.activity.application); fun heard(t: String) = events.mapNotNull { it["msg"] as? JsonObject }.filter { it.text("t") == t }
         fun want(t: Boolean) = pc.say(me, JsonObject(msg("hello", "name" to "Workbench", "kind" to "pc") + ("want" to msg("x", "texts" to t))))
         PretendSms.add("7", "+15550101", 1, "Did you find the long ladder?", 1000); PretendSms.add("7", "+15550101", 2, "Yes, behind the shed.", 2000); PretendSms.add("8", "PARCELS", 1, "Your code is 4711", 3000); PretendSms.add("7", "+15550101", 1, "Great! Saturday?", 4000)

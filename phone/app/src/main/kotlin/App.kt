@@ -97,7 +97,7 @@ object Link {
         app = c; shelf = PhoneShelf(c); prefs = c.getSharedPreferences("look", Context.MODE_PRIVATE)
         c.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel("line", "Connection", NotificationManager.IMPORTANCE_LOW).apply { description = "Shows that the line is on"; setShowBadge(false) },
-            NotificationChannel("files", "Files and copied text", NotificationManager.IMPORTANCE_DEFAULT), NotificationChannel("ring", "Ringing", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) }))
+            NotificationChannel("files", "Files and copied text", NotificationManager.IMPORTANCE_DEFAULT), NotificationChannel("pc", "Notices from programs on your PC", NotificationManager.IMPORTANCE_DEFAULT), NotificationChannel("ring", "Ringing", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) }))
         io.execute {
             try {
                 val name = Settings.Global.getString(c.contentResolver, "device_name") ?: Build.MODEL
@@ -145,7 +145,7 @@ object Link {
             "line" -> if (e.text("state") == "on") { LineService.it?.battery(p); Notes.it?.sendAll(p) } else { LineService.search(); Far.state.remove(p); Far.media.remove(p); if (Far.count?.peer == p) Far.count = null }
             "want" -> { Notes.it?.sendAll(p); if (Texts.on()) Texts.set() else Texts.tell(p) }
             "clip" -> { clip = p to e.text("text"); if (!screenOn) notify(2, "files", "Copied text from ${name(p)}", "Tap to put it into your clipboard", open()) }
-            "msg" -> (e["msg"] as JsonObject).let { v -> if (!Texts.heard(p, v)) Far.heard(p, name(p), v) }
+            "msg" -> (e["msg"] as JsonObject).let { v -> if (v.text("t") == "notice") Notices.show(p, name(p), v) else if (!Texts.heard(p, v)) Far.heard(p, name(p), v) }
             "ring" -> ring(e.yes("on"), name(p))
             "note_answer" -> Notes.it?.answer(e.text("id"), e.text("text"))
             "note_close" -> Notes.it?.close(e.text("id"))

@@ -7,8 +7,11 @@
 R=$(dirname "$(dirname "$(readlink -f "$0")")"); D=${XDG_DATA_HOME:-$HOME/.local/share}
 ID=$(sed -n 's/^id=//p' "$R/app.conf"); NAME=$(sed -n 's/^name=//p' "$R/app.conf")
 E=$D/applications/$ID.desktop; I=$D/icons/hicolor/scalable/apps/$ID.svg
+C=$HOME/.local/bin/pcinterlink; M="# made by PC Interlink, dev/menu.sh"
+ours() { [ ! -e "$C" ] && [ ! -L "$C" ] || grep -qsxF "$M" "$C"; } # never somebody else's file of that name
 if [ "$1" = --remove ]; then
   P=$R/out/app/pc/window/panel.py; [ -f "$P" ] && python3 "$P" --remove
+  ours && rm -fv "$C"
   rm -fv "$E" "$I" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$ID.desktop"; exit; fi
 [ -e "$R/out/HOLD" ] && { echo "out/HOLD: the copy in the menu stays as it is"; exit 0; }
 have=$(sed -n 's/^version=//p' "$R/out/app/app.conf" 2> /dev/null); mine=$(sed -n 's/^version=//p' "$R/app.conf")
@@ -36,4 +39,7 @@ Categories=Utility;
 Keywords=phone;files;remote;
 X
 command -v desktop-file-validate > /dev/null && desktop-file-validate "$E"
+if ours; then
+  mkdir -p "$(dirname "$C")"; printf '#!/bin/sh\n%s\nexec /usr/bin/python3 "%s" "$@"\n' "$M" "$R/out/app/pc/window/command.py" > "$C"; chmod 755 "$C"; echo "for scripts: $C"
+else echo "left alone, it is not ours: $C"; fi
 echo "in the menu: $E"
