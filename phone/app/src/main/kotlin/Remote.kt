@@ -2,6 +2,7 @@
 package io.github.killroy2nd.pcinterlink.app
 
 import android.os.SystemClock
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,8 +13,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -24,12 +27,15 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.killroy2nd.pcinterlink.*
 import io.github.killroy2nd.pcinterlink.State
 import kotlinx.coroutines.delay
@@ -46,6 +52,19 @@ object Far {
     /** "asking", "denied", "late", "missing", or "" when all is well */ val state = mutableStateMapOf<String, String>()
     val media = mutableStateMapOf<String, JsonObject>()
     val light = mutableStateMapOf<String, JsonObject>()
+
+    // ---- the loudness of the PC: the bar on top of the remote, and this phone's own volume keys
+    /** What was asked for last; for a moment it counts more than what the PC says. */ val wish = mutableStateMapOf<String, Int>()
+    private val before = HashMap<String, Int>(); private var wished = 0
+    /** The PC whose loudness the keys set: only while the remote shows it and the PC has said how loud it is. */ var keys: String? = null
+    fun vol(p: String): Int? = wish[p] ?: media[p]?.count("vol")?.toInt()
+    fun setVol(p: String, n: Int) {
+        val v = n.coerceIn(0, 100); if (v > 0) before[p] = v else vol(p)?.takeIf { it > 0 }?.let { before[p] = it }
+        wish[p] = v; val mine = ++wished; Far.say(p, "media", "vol" to v); Link.onMainLater(1500) { if (mine == wished) wish.remove(p) }
+    }
+    /** Silent, or as loud as before. 30 if nobody knows how loud that was. */
+    fun mute(p: String) = setVol(p, if (vol(p) == 0) before[p] ?: 30 else 0)
+    fun key(up: Boolean): Boolean { val p = keys ?: return false; val v = vol(p) ?: return false; val n = (v + if (up) 5 else -5).coerceIn(0, 100); if (n != v) setVol(p, n); return true }
     private val lock = Object(); private var mx = 0f; private var my = 0f; private var sx = 0f; private var sy = 0f; private var waiting = false
 
     fun say(p: String, t: String, vararg v: Pair<String, Any?>) = line.execute { flush(p); Link.hub?.say(p, msg(t, *v)) }
@@ -86,6 +105,7 @@ private val round = RoundedCornerShape(12.dp)
             if (s.peers.size > 1) Segment(s.peers.take(4).map { it.fp to it.name }, p.fp, pick)
             if (!on) { Card { H("The remote needs a connection", size = 24.sp); Soft("$n cannot hear you right now.") }; reconnect(); return@Column }
             Segment(listOf("pad" to "Touchpad", "keys" to "Keys", "media" to "Media", "power" to "Power"), tab) { Link.keep("remote", it) }
+            if (may) Loud(p)
             if (tab == "power") {
                 if (!mayPower) Off("Not allowed yet", "On $n, open ${Link.app.getString(R.string.app_name)}, then Remote, and turn on “${s.name} may turn this PC off”.")
                 else if (count != null) Counting(n, count) { Far.say(p.fp, "power_undo") }
@@ -133,7 +153,6 @@ private val round = RoundedCornerShape(12.dp)
 // ---- what plays ----
 
 @Composable private fun Media(p: Peer) {
-    LaunchedEffect(p.fp) { try { while (true) { Far.say(p.fp, "media_look", "on" to true); delay(20_000) } } finally { Far.say(p.fp, "media_look", "on" to false) } }
     val v = Far.media[p.fp]; val all = (v?.get("players") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
     var pick by remember { mutableStateOf<String?>(null) }; val now = all.firstOrNull { it.text("id") == pick } ?: all.firstOrNull(); val id = now?.text("id")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
@@ -149,15 +168,32 @@ private val round = RoundedCornerShape(12.dp)
             Round(if (plays) "pause" else "play", if (plays) "Pause" else "Play", 136, 64, now != null, true) { go("toggle") }
             Round("next", "Next", 80, 34, now?.yes("next") == true) { go("next") }
         }
-        val vol = v?.count("vol")?.toInt()
-        if (vol != null) Card { Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon("vol"); Slider("Volume of ${p.name}", vol, Modifier.weight(1f)) { Far.say(p.fp, "media", "vol" to it, "id" to id) } } }
-        Light(p)
+    }
+}
+
+/** On top of every page of the remote, at once: how loud the PC is, silent or not, and the sun for its brightness. Grey until the PC has answered. */
+@Composable private fun Loud(p: Peer) {
+    val here = LocalContext.current as ComponentActivity; var sun by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(p.fp) { here.repeatOnLifecycle(Lifecycle.State.STARTED) { try { while (true) { Far.say(p.fp, "media_look", "on" to true); delay(20_000) } } finally { Far.say(p.fp, "media_look", "on" to false) } } }
+    val v = Far.media[p.fp]; val vol = Far.vol(p.fp)
+    DisposableEffect(p.fp, vol != null) { Far.keys = p.fp.takeIf { vol != null }; onDispose { Far.keys = null } }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.surface).padding(4.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (v != null && vol == null) T("No program on ${p.name} lets its volume be set", Modifier.weight(1f).padding(12.dp, 14.dp))
+            else { val ready = vol != null
+                Box(Modifier.size(52.dp).clip(round).clickable(ready, role = Role.Button) { Far.mute(p.fp) }.semantics { contentDescription = if (vol == 0) "Sound on" else "Mute" }, Alignment.Center) { Icon(if (vol == 0) "mute" else "vol", color = if (vol == 0) C.bad else if (ready) C.ink else C.slack) }
+                Box(Modifier.weight(1f).alpha(if (ready) 1f else .4f)) { if (ready) Slider("Volume of ${p.name}", vol, Modifier.fillMaxWidth()) { Far.setVol(p.fp, it) } else Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp).semantics { contentDescription = "Volume of ${p.name}, not known yet" }, Alignment.Center) { Box(Modifier.fillMaxWidth().height(9.dp).background(C.slack, RoundedCornerShape(5.dp))) } }
+                T(vol?.toString() ?: "…", Modifier.widthIn(min = 34.dp), bold = true, center = true) }
+            Box(Modifier.size(52.dp).clip(round).background(if (sun) C.raised else Color.Transparent).clickable(role = Role.Button) { sun = !sun }.semantics { contentDescription = "Brightness" }, Alignment.Center) { Icon("sun", color = if (sun) C.mark else C.ink) }
+        }
+        if (vol != null) T("This phone’s volume keys set it too, while you are here.", Modifier.padding(horizontal = 6.dp), 13.sp, C.soft)
+        if (sun) Light(p)
     }
 }
 /** How bright the screen of the PC is. */
 @Composable private fun Light(p: Peer) {
     LaunchedEffect(p.fp) { Far.say(p.fp, "light"); while (true) { delay(300_000); Far.say(p.fp, "light") } }
-    val l = Far.light[p.fp] ?: return; val pct = l.count("pct")?.toInt()
+    val l = Far.light[p.fp] ?: return Card { T("Brightness", bold = true); Soft("Asking ${p.name} …") }; val pct = l.count("pct")?.toInt()
     Card {
         if (pct == null) { T("Brightness", bold = true); Soft(when (l.text("why")) {
             "no_tool" -> "For an outside monitor ${p.name} needs the small program ddcutil, which is not installed there."

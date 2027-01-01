@@ -647,7 +647,9 @@ def media():
     say(t='media', do='toggle'); assert hear('media_is')['players'][0]['state'] == 'paused'
     say(t='media', do='play', id=p[1]['id']); assert hear('media_is')['players'][0]['app'] == 'Videos'
     say(t='media', do='prev', id=p[0]['id']); wait('back', lambda: a.told('Previous'))
-    say(t='media', vol=35); assert hear('media_is', vol=35); say(t='media', vol=900); assert hear('media_is', vol=100); n = len(a.told())
+    say(t='media', vol=35); assert hear('media_is', vol=35); say(t='media', vol=900); assert hear('media_is', vol=100)
+    for v in range(60, 0, -1): say(t='media', vol=v)  # the volume keys held down: the last one counts
+    wait('the last one', lambda: a.told('vol')[-1][1] == '0.01'); time.sleep(.6); assert a.told('vol')[-1][1] == '0.01' and len(a.told('vol')) < 62; n = len(a.told())
     for bad in ({'do': 'Quit'}, {'vol': -5}, {'vol': '1; reboot'}, {'do': 7}): say(t='media', **bad)
     time.sleep(.5); assert len(a.told()) == n, a.told()[n:]
 

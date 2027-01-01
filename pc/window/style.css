@@ -29,7 +29,8 @@ window.pcw { background: var(--bg); } .pcw headerbar, .pcw .titlebar { backgroun
 .pcc button.pick { padding: 0; min-width: 56px; min-height: 56px; border-radius: 14px; background: none; } .pcc button.pick.on { box-shadow: 0 0 0 3px var(--rope); }
 .type { background: var(--raised); border-radius: 11px; min-width: 48px; min-height: 48px; }
 .drop { background: var(--surface); border-radius: 24px; border: 3px dashed var(--rope); padding: 20px; }
-.drop.over { background: var(--rope); color: var(--on-rope); } .drop.over .soft { color: var(--on-rope); }
+.zones { background: rgba(4, 11, 13, .8); padding: 28px; } .zone { background: var(--surface); border: 3px dashed var(--rope); border-radius: 28px; padding: 20px; }
+.zone.here { background: var(--rope); color: var(--on-rope); border-style: solid; } .zone.here .soft { color: var(--on-rope); }
 .place .icon { color: var(--mark); } .place { font-weight: 600; }
 .seg { background: var(--surface); border-radius: 13px; padding: 4px; } .pcc .seg button { background: none; min-height: 48px; padding: 0 12px; border-radius: 10px; color: var(--soft); } .pcc .seg button.on { background: var(--ink); color: var(--bg); }
 .pcc entry { background: var(--bg); color: var(--ink); border: 1.5px solid var(--slack); border-radius: 11px; min-height: 48px; padding: 0 14px; box-shadow: none; outline: 0 solid transparent; } .pcc entry.s { font-size: 20px; }

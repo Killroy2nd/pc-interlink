@@ -109,18 +109,18 @@
   "ifnot": "If you answered no by mistake: press “Ask again” on the PC. Music and videos work without that question."
  },
  {
-  "title": "Dim the PC’s screen",
+  "title": "Volume and brightness of the PC",
   "do": [
    [
     "phone",
-    "On “Remote”, choose “Media” and scroll down: the slider with the sun, and “Dim for the night”."
+    "On “Remote”, the bar at the top is the PC’s volume; the phone’s volume keys set it too while you are there. Tap the sun beside it for the brightness and “Dim for the night”."
    ],
    [
     "pc",
-    "The same is on “Remote”."
+    "The brightness is on “Remote” there too."
    ]
   ],
-  "then": "The screen follows within a second or two. “Back as before” brings the old brightness back.",
+  "then": "The sound follows at once, the screen within a second or two. “Back as before” brings the old brightness back.",
   "ifnot": "An outside monitor needs the small program ddcutil on the PC, and some monitors do not allow it at all. The app says which it is."
  },
  {

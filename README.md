@@ -26,7 +26,7 @@ To have more choice among the programs that link a phone and a PC, with files, c
 - **A connection you decide about:** until you leave home, for one hour, or always. One Reconnect button, and a plain reason when something is wrong.
 - **Notifications** of the phone on the PC, app by app, with an answer where the app offers one.
 - **Text messages (SMS)** read and answered on the PC. No picture messages, no new conversations and no groups.
-- **Remote:** touchpad, keyboard, play, pause, next and volume, the brightness of the PC's screen (with one button to dim it for the night and back), and lock, sleep, restart or turn off the PC with five seconds to undo.
+- **Remote:** touchpad, keyboard, play, pause and next, the PC's volume (also with the phone's volume keys) with mute, the brightness of the PC's screen (with one button to dim it for the night and back), and lock, sleep, restart or turn off the PC with five seconds to undo.
 - Battery level, ring the other device, send copied text, your own names for your devices.
 
 Notifications, text messages, remote and power are off until you switch them on.
@@ -160,6 +160,7 @@ cd pc && ../dev/run.sh cargo test && ../dev/run.sh cargo build && cd ..
 python3 tests/kinds.py                       # are all messages written down?
 python3 tests/install.py                     # install.sh on pretend systems
 dev/gradle.sh :core:test :tool:installDist   # the phone's side of the line
+dev/drag.sh                                  # real drags over the window, in GNOME's compositor without a screen (needs mutter)
 dev/app-test.sh                              # the phone app in a pretend Android (Robolectric)
 dev/hard.sh                                  # PC with PC: cut lines, sleep, full disks, liars
 dev/hard.sh --phone                          # the phone's code with the PC program

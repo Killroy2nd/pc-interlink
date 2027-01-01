@@ -68,12 +68,12 @@ Before this: the PC app is built and open ([README.md](../README.md#build-and-in
 
 **If not:** If you answered no by mistake: press “Ask again” on the PC. Music and videos work without that question.
 
-## 8. Dim the PC’s screen
+## 8. Volume and brightness of the PC
 
-- **Phone:** On “Remote”, choose “Media” and scroll down: the slider with the sun, and “Dim for the night”.
-- **PC:** The same is on “Remote”.
+- **Phone:** On “Remote”, the bar at the top is the PC’s volume; the phone’s volume keys set it too while you are there. Tap the sun beside it for the brightness and “Dim for the night”.
+- **PC:** The brightness is on “Remote” there too.
 
-**What happens:** The screen follows within a second or two. “Back as before” brings the old brightness back.
+**What happens:** The sound follows at once, the screen within a second or two. “Back as before” brings the old brightness back.
 
 **If not:** An outside monitor needs the small program ddcutil on the PC, and some monitors do not allow it at all. The app says which it is.
 

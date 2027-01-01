@@ -32,6 +32,9 @@ pub struct Remote {
     take: Mutex<Option<mpsc::Receiver<(Fp, Value)>>>,
     count: Mutex<Option<Count>>,
     media: Notify,
+    /// the loudness somebody wants, until its turn comes
+    loud: Mutex<Option<Value>>,
+    turn: tokio::sync::Mutex<()>,
     /// who looks at the media page, and until when
     looking: Mutex<HashMap<Fp, Instant>>,
     /// "", "asking", "ready", "denied" (a person said no), "late" (nobody answered), "missing"
@@ -48,7 +51,7 @@ struct Count {
 impl Default for Remote {
     fn default() -> Self {
         let (input, rx) = mpsc::channel(1024);
-        Remote { input, take: Mutex::new(Some(rx)), count: Default::default(), media: Notify::new(), looking: Default::default(), portal: Mutex::new(""), serial: AtomicU64::new(1) }
+        Remote { input, take: Mutex::new(Some(rx)), count: Default::default(), media: Notify::new(), loud: Mutex::new(None), turn: tokio::sync::Mutex::new(()), looking: Default::default(), portal: Mutex::new(""), serial: AtomicU64::new(1) }
     }
 }
 
@@ -115,9 +118,20 @@ impl Hub {
                     if v["on"] == true { l.insert(p, Instant::now() + Duration::from_secs(45)) } else { l.remove(&p) };
                     self.remote.media.notify_one();
                 } else if t == "media" {
-                    let (hub, v) = (self.clone(), v.clone());
+                    let (hub, mut v) = (self.clone(), v.clone());
+                    // quick steps of the loudness: one at a time, and only the newest counts
+                    let loud = v["vol"].is_u64();
+                    if loud {
+                        *hub.remote.loud.lock().unwrap() = Some(v.clone());
+                    }
                     tokio::spawn(async move {
+                        let _one = if loud { Some(hub.remote.turn.lock().await) } else { None };
+                        if loud {
+                            let Some(new) = hub.remote.loud.lock().unwrap().take() else { return };
+                            v = new;
+                        }
                         media_do(&v).await;
+                        drop(_one);
                         sleep(Duration::from_millis(120)).await; // the player needs a moment to say so itself
                         hub.remote.media.notify_one()
                     });

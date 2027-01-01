@@ -26,6 +26,12 @@ class MainActivity : ComponentActivity() {
     private fun taken(i: Intent) { if (i.action == Intent.ACTION_VIEW && Link.pairing == null) Code.parse(i.dataString.orEmpty())?.let { c -> whenReady { join(c) } } }
     private fun whenReady(f: () -> Unit) { if (Link.hub != null) f() else if (!Link.broken) window.decorView.postDelayed({ whenReady(f) }, 100) }
     override fun onStart() { super.onStart(); Link.seen(true); if (Link.state().peers.any { it.line }) LineService.wanted(this); Link.touch() }
+    /** The volume keys belong to the PC while its remote is on the screen. */
+    override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+        val up = when (e.keyCode) { android.view.KeyEvent.KEYCODE_VOLUME_UP -> true; android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> false; else -> return super.dispatchKeyEvent(e) }
+        if (Far.keys == null || Link.ringing || Link.pairing != null) return super.dispatchKeyEvent(e)
+        return if (e.action == android.view.KeyEvent.ACTION_DOWN) Far.key(up) else true
+    }
     override fun onStop() { super.onStop(); Link.seen(false) }
 }
 

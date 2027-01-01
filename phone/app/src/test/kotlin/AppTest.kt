@@ -154,17 +154,27 @@ class AppTest {
         tap("Turn off"); until("Turn off Workbench?"); shot("21-power-ask"); assertEquals(1, told_("power").size); tap("Cancel"); until("asked nothing") { !sees("Turn off Workbench?") }; assertEquals(1, told_("power").size)
         tap("Restart"); until("Restart Workbench?"); r.onAllNodesWithText("Restart").onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); until("asked for it") { told_("power").last().text("do") == "restart" }
         is_("power_is", "do" to "restart", "state" to "counting", "left" to 5); until("Workbench restarts in"); shot("22-undo"); tap("Undo"); until("undo sent") { told_("power_undo").size == 1 }; is_("power_is", "do" to "restart", "state" to "undone"); until("Undone. Workbench stays on"); Link.word = null
+        // the bar with the PC's loudness: on top of every page, at once, grey until the PC answers
+        fun key(up: Boolean, down: Boolean = true) = r.activity.dispatchKeyEvent(android.view.KeyEvent(if (down) 0 else 1, if (up) 24 else 25)).also { settle(30) }
+        fun press(n: String) { r.onNodeWithContentDescription(n).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); settle() }
+        fun vols() = told_("media").mapNotNull { it.count("vol") }
+        tap("Touchpad"); until("asks by itself") { told_("media_look").lastOrNull()?.yes("on") == true }; r.onNodeWithContentDescription("Volume of Workbench, not known yet").assertExists(); assertFalse(key(true)); assertTrue(vols().isEmpty()); shot("50-volume-waiting")
+        is_("media_is", "players" to JsonArray(emptyList()), "vol" to 60); until("volume keys set it too"); shot("51-volume")
+        for (t in listOf("Keys", "Media", "Power", "Touchpad")) { tap(t); r.onNodeWithContentDescription("Volume of Workbench").assertExists() }
+        assertTrue(key(true)); key(true); key(true, false); until("up twice") { vols() == listOf(65L, 70L) }; key(false); until("down") { vols().last() == 65L }
+        press("Mute"); until("silent") { vols().last() == 0L }; until("0"); press("Sound on"); until("as before") { vols().last() == 65L }; settle(2000)
+        is_("media_is", "players" to JsonArray(emptyList()), "vol" to null, "vol_of" to "player"); until("No program on Workbench lets its volume be set"); assertFalse(key(true)); is_("media_is", "players" to JsonArray(emptyList()), "vol" to 60); until("volume keys set it too")
+        tap("Home"); until("no longer looks") { !told_("media_look").last().yes("on") }; val k = vols().size; assertFalse("the keys are the phone's own again", key(true)); settle(); assertEquals(k, vols().size); tap("Remote"); until("Touchpad")
         tap("Media"); until("looks") { told_("media_look").lastOrNull()?.yes("on") == true }; is_("media_is", "players" to JsonArray(emptyList()), "vol" to 60); until("Nothing plays on Workbench"); shot("23-media-nothing")
         is_("media_is", "players" to JsonArray(listOf(msg("x", "id" to "a", "app" to "Music", "state" to "playing", "title" to "Slow River", "artist" to "The Harbour Lights", "next" to true, "prev" to true), msg("x", "id" to "b", "app" to "Videos", "state" to "paused", "title" to "Holiday", "next" to false))), "vol" to 60); until("Slow River"); shot("24-media")
-        fun press(d: String) { r.onNodeWithContentDescription(d).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); settle() }
-        press("Pause"); press("Next"); until("both heard") { told_("media").map { it.text("do") + it.text("id") } == listOf("togglea", "nexta") }
+        events.clear(); press("Pause"); press("Next"); until("both heard") { told_("media").map { it.text("do") + it.text("id") } == listOf("togglea", "nexta") }
         r.onNodeWithContentDescription("Volume of Workbench").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(25f) }; until("volume") { told_("media").last().count("vol") == 25L }
-        until("asks for the brightness") { told_("light").size == 1 }; assertTrue(!sees("Dim for the night"))
-        is_("light_is", "state" to "ready", "pct" to 70, "night" to "dim", "why" to ""); until("Dim for the night"); r.onNode(hasScrollAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, 3000f) }; settle(600); shot("24-media-light"); tap("Dim for the night"); until("dim") { told_("light").last().text("do") == "dim" }
+        assertTrue(told_("light").isEmpty()); press("Brightness"); until("asks for the brightness") { told_("light").size == 1 }; assertTrue(!sees("Dim for the night"))
+        is_("light_is", "state" to "ready", "pct" to 70, "night" to "dim", "why" to ""); until("Dim for the night"); settle(600); shot("24-media-light"); tap("Dim for the night"); until("dim") { told_("light").last().text("do") == "dim" }
         r.onNodeWithContentDescription("Brightness of Workbench").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1f) }; until("never below 5") { told_("light").last().count("set") == 5L }
         is_("light_is", "state" to "ready", "pct" to 10, "night" to "back", "why" to ""); until("Back as before"); tap("Back as before"); until("back") { told_("light").last().text("do") == "back" }
         is_("light_is", "state" to "missing", "pct" to null, "night" to "", "why" to "no_monitor"); until("No screen on Workbench"); shot("24-media-no-light")
-        tap("Touchpad"); until("Slide to move"); until("looks no more") { told_("media_look").last().yes("on") == false }; shot("25-touchpad"); val pad = r.onNodeWithContentDescription("Touchpad")
+        tap("Touchpad"); until("Slide to move"); shot("25-touchpad"); val pad = r.onNodeWithContentDescription("Touchpad")
         pad.performTouchInput { down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(20f, 10f), 16) }; up() }; until("moved") { told_("move").sumOf { it["x"]!!.jsonPrimitive.double } > 50 }; assertTrue(told_("press").isEmpty() && told_("click").isEmpty())
         pad.performTouchInput { down(center); advanceEventTime(60); up() }; settle(600); until("one click") { told_("press").map { it.yes("on") } == listOf(true, false) }
         pad.performTouchInput { down(0, center); down(1, center + androidx.compose.ui.geometry.Offset(150f, 0f)); advanceEventTime(60); up(0); up(1) }; until("right click") { told_("click").map { it.text("b") } == listOf("right") }

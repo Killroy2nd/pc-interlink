@@ -7,7 +7,7 @@ from give import Give
 from client import Client
 from look import APP, Code, Icon, Picture, Rope, Switch
 from suite import Status
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 VERSION = '0.1'
 PAGES = ('home', 'files', 'messages', 'remote', 'connection', 'settings')
@@ -84,6 +84,7 @@ class Window(Gtk.ApplicationWindow):
         self.c, self.prefs, self.prefs_file = client, prefs, prefs_file
         self.s, self.page, self.filter, self.pick, self.edit, self.sheet, self.pairing, self.toast_ = None, 'home', 'all', None, None, None, None, None
         self.moving, self.bars, self.ropes, self.sig, self.code, self.ringing, self.names = {}, {}, {}, None, None, False, {}
+        self.hover, self.late = None, False  # while something is dragged over the window: the zones, and whether the page has to be drawn afterwards
         self.inbox, self.talk, self.talks, self.drafts, self.going, self.end_at = 'texts', None, {}, {}, [], None  # text messages: only in here, never in a file
         self.gift = None; self.status = Status(); GLib.timeout_add(1000, self._second)
         self.over = css(Gtk.Overlay(), 'pcc'); self.base = Gtk.Overlay(); self.over.set_child(self.base); self.set_child(self.over)
@@ -92,7 +93,7 @@ class Window(Gtk.ApplicationWindow):
         self.base.set_child(box(self.rail, self.scroll, gap=0))
         self.layers = {}
         keys = Gtk.EventControllerKey(); keys.connect('key-pressed', self._key); self.add_controller(keys)
-        self.draw()
+        self._drops(); self.draw()
 
     # ---- state ----
 
@@ -139,6 +140,7 @@ class Window(Gtk.ApplicationWindow):
     def _second(self):
         if self.c.closed: return False
         if self.s and self.s['remote']['power']: self.c.refresh()
+        if self.hover is not None and not self.files_in.get_current_drop(): self._gone()  # should never happen
         self.status.tick(self.s, self.moving); return True
     def desktop(self, title, body):
         if self.is_active(): return
@@ -156,6 +158,7 @@ class Window(Gtk.ApplicationWindow):
     def draw(self, force=False):
         """Builds the page again if anything on it changed. While a name is being typed only the user's own clicks do that."""
         if self.edit and self.edit[0] == self.page and not force and not self.pairing: return
+        if self.hover is not None: self.late = True; return  # nothing moves under the hand of somebody who is about to let go
         s = self.s and {k: v for k, v in self.s.items() if k != 'log' or self.page == 'connection'}
         if s: s['remote'] = {**s['remote'], 'light': (self.light() or {}) | {'pct': None}}  # the slider is moved in place, not built again
         sig = json.dumps([s, self.page, self.filter, self.pick, self.edit, self.sheet, self.pairing, sorted(self.moving), self.ringing, self.prefs, self.code, int(time.time() / 60), self.inbox, self.talk, self.going, {' '.join(k): v for k, v in self.talks.items()}], default=str)
@@ -296,9 +299,41 @@ class Window(Gtk.ApplicationWindow):
         if len(self.peers()) > 1: who = center(self.segment('for', [(d['fp'], d['name'][:16]) for d in self.peers()[:4]], p['fp'], lambda k: self.set(pick=k)))
         up = Icon('up', 54)
         b = col(box(y=True), up, center(text(f'Drop files for {p["name"]}', 'cond', center=True, width=20)), center(text(says, 'soft', center=True, width=34)), center(self.button('Choose files', 'choose', self.choose, c='go')), who, box(y=True), c='drop', x=True, y=True)
-        t = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY); t.connect('enter', lambda *_: b.add_css_class('over') or Gdk.DragAction.COPY); t.connect('leave', lambda *_: b.remove_css_class('over'))
-        t.connect('drop', lambda _, v, *__: self.send(p, [f.get_path() for f in v.get_files()])); b.add_controller(t)
         b.get_first_child().get_next_sibling().get_next_sibling().add_css_class('m'); return b
+
+    # ---- something is dragged over the window ----
+
+    def _drops(self):
+        """One target for the whole window. It belongs to the window and not to a page, so it is there on every page and through every redraw."""
+        t = self.files_in = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY); t.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        t.connect('enter', lambda _, x, y: self._over(x, y)); t.connect('motion', lambda _, x, y: self._over(x, y)); t.connect('leave', lambda _: self._gone()); t.connect('drop', self._dropped); self.add_controller(t)
+        # what is no file gets an answer too. After the page, so that text can still be dragged into a field
+        o = Gtk.DropTarget.new(Gdk.Texture, Gdk.DragAction.COPY); o.set_gtypes([Gdk.Texture, GObject.TYPE_STRING]); o.connect('drop', lambda _, v, *__: self.say('That is text, not a file. Copy it and press “Send copied text”' if isinstance(v, str) else 'That is a picture out of another program, not a file. Save it first, then drop the file') or True); self.add_controller(o)
+    def _zones(self):
+        z = []
+        for p in self.peers():
+            big = text(f'Drop to send to {p["name"]}', 'cond l', center=True, width=18); soft = text('' if p['state'] == 'on' else 'Goes by itself once it is there', 'soft', center=True)
+            z.append((p['fp'], css(col(box(y=True), center(Icon('up', 64)), center(big), center(soft), box(y=True), gap=14, x=True, y=True), 'zone')))
+        if not z: z = [(None, css(col(box(y=True), center(text('First add your phone', 'cond l')), center(text('Then you can drop files here.', 'soft')), box(y=True), gap=14, x=True, y=True), 'zone'))]
+        return z
+    def _at(self, x, l): return l[min(len(l) - 1, max(0, int(x * len(l) / max(1, self.get_width()))))] if l else None
+    def _over(self, x, y):
+        if self.hover is None:
+            self.hover = self._zones(); w = css(box(*[z for _, z in self.hover], gap=16, even=True, x=True, y=True), 'zones'); w.set_can_target(False); self.over.add_overlay(w); self.layers['drop'] = w
+        here = self._at(x, self.hover)
+        for z in self.hover: (z[1].add_css_class if z is here else z[1].remove_css_class)('here')
+        return Gdk.DragAction.COPY
+    def _gone(self):
+        if self.hover is None: return
+        self.hover = None
+        if w := self.layers.pop('drop', None): self.over.remove_overlay(w)
+        if self.late: self.late = False; self.draw()
+    def _dropped(self, _, v, x, y):
+        fp = self._at(x, [z[0] for z in self.hover] if self.hover else [d['fp'] for d in self.peers()]); self._gone()
+        p = next((d for d in self.peers() if d['fp'] == fp), None); l = v.get_files()
+        if not p: self.say('First add your phone, then drop files here', ('Add your phone', self.add)); return False
+        if not l: self.say('That program handed over no file'); return False
+        return self.send(p, [f.get_path() or f.get_uri() for f in l])
 
     def dev_row(self, d, me=False):
         k = 'me' if me else d['fp']; editing = self.edit and self.edit[:2] == (self.page, k)
@@ -628,12 +663,14 @@ class Window(Gtk.ApplicationWindow):
             except GLib.Error: pass
         Gtk.FileDialog(title=f'Send to {p["name"]}').open_multiple(self, None, got)
     def send(self, p, paths):
-        bad = [x for x in paths if not x or not os.path.isfile(x)]
-        for x in paths:
-            if x and os.path.isfile(x): self.c.do('send', peer=p['fp'], path=x, then=lambda r, x=x: self.say(f'{os.path.basename(x)} cannot be read') if 'error' in r else None)
-        if bad: self.say('Folders cannot be sent yet, only files')
-        elif p['state'] != 'on' and paths: self.say(f'Goes by itself once {p["name"]} is there')
-        return True
+        good = [x for x in paths if x and os.path.isfile(x)]; bad = [x for x in paths if x not in good]
+        for x in good: self.c.do('send', peer=p['fp'], path=x, then=lambda r, x=x: self.say(f'{os.path.basename(x)} cannot be read') if 'error' in r else None)
+        if bad:
+            why = 'Folders cannot be sent yet. Pack it into one file first' if any(x and os.path.isdir(x) for x in bad) else 'That is an address in the web, not a file. Save it first' if any(x and re.match('https?:', x) for x in bad) else 'That is not a file on this PC that can be read'
+            self.say(why + (f'. The other {len(good)} are on their way' if len(good) > 1 else '. The other one is on its way' if good else ''), hold=True)
+        elif p['state'] != 'on' and good: self.say(f'Goes by itself once {p["name"]} is there')
+        elif good and self.page != 'home': self.say(f'{os.path.basename(good[0])} is on its way to {p["name"]}' if len(good) == 1 else f'{len(good)} files are on their way to {p["name"]}')
+        return bool(good)
     def open_file(self, f):
         if not os.path.exists(f): return self.say('The file was moved or deleted')
         Gtk.FileLauncher.new(Gio.File.new_for_path(f)).launch(self, None, self._opened)
@@ -652,7 +689,10 @@ class Window(Gtk.ApplicationWindow):
             if len(t.encode()) > 100_000: return self.say('That text is too long')
             self.c.do('say', peer=p['fp'], msg={'t': 'clip', 'text': t}, then=lambda ok: self.say(f'Sent to {p["name"]}' if ok else 'Not connected'))
         self.get_clipboard().read_text_async(None, got)
-    def say(self, t, *acts):
+    def say(self, t, *acts, hold=False):
+        """hold: an answer to what the user just did; good news that comes right behind waits until it could be read."""
+        if (left := getattr(self, 'hold', 0) - time.monotonic()) > 0 and not hold: GLib.timeout_add(int(left * 1000) + 20, lambda: self.say(t, *acts) and False); return
+        self.hold = time.monotonic() + 4 if hold else 0
         b = box(text(t, 'b', x=True), *[self.button(l, f'toast-{i}', lambda f=f: (self._layer('toast', None), f())) for i, (l, f) in enumerate(acts)], c='toast', gap=8)
         b.set_halign(Gtk.Align.END); b.set_valign(Gtk.Align.END); b.set_margin_end(24); b.set_margin_bottom(24); b.set_size_request(460, -1)
         b.get_first_child().set_max_width_chars(44); self._layer('toast', b); self.toast_ = (t, b)
