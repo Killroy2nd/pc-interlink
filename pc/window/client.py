@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The window's side of the local socket: one JSON object per line, both ways. Starts the background program if it is not there."""
-import json, os, subprocess
+import json, os, signal, subprocess, time
 from gi.repository import Gio, GLib
 
 
 class Client:
     """`state` is always the last full answer to "status"; `on_event` hears every event, `on_state` every new state."""
-    def __init__(self, path, program, on_state, on_event, extra=()):
+    def __init__(self, path, program, version, engaged, on_state, on_event, extra=()):
         self.path, self.program, self.extra = path, program, list(extra)
+        self.version, self.engaged, self.ended, self.looking, self.stir = version, engaged, None, False, 0
         self.on_state, self.on_event = on_state, on_event
         self.state, self.child, self.out, self.waiting, self.n, self.asked, self.closed, self.tries = None, None, None, {}, 0, False, False, 0
         self.again()
@@ -26,7 +27,7 @@ class Client:
                 try: self.child = subprocess.Popen([self.program, *self.extra, '--for-window', '--socket', self.path], stdin=subprocess.DEVNULL)
                 except OSError as e: print('cannot start the background program:', e)
             GLib.timeout_add(100 if self.tries < 50 else 1000, self.again); return
-        self.tries = 0
+        self.tries, self.stir = 0, time.monotonic()
         self.out = self.conn.get_output_stream(); self.inp = Gio.DataInputStream.new(self.conn.get_input_stream())
         self.ask('watch', then=self._full); self._read()
 
@@ -40,6 +41,7 @@ class Client:
             return
         v = json.loads(line)
         if 'ev' in v:
+            if v['ev'] == 'file': self.stir = time.monotonic()
             self.on_event(v)
             if not (v['ev'] == 'file' and v.get('state') == 'moving'): self.refresh()
         elif f := self.waiting.pop(v.get('n'), None): f(v['is'])
@@ -59,7 +61,29 @@ class Client:
         self.asked = True
         def go(): self.asked = False; self.ask('status', then=self._full); return False
         GLib.timeout_add(30, go)
-    def _full(self, s): self.state = s; self.on_state(s)
+    def _full(self, s):
+        self.state = s; self.on_state(s)
+        if not self.looking and self._older(s): self.looking = True; self._replace()
+
+    # ---- after an update: a background program older than this window goes, and the new one comes
+    def _older(self, s):
+        number = lambda v: [int(x) for x in v.split('.')]
+        return bool(self.program) and number(s.get('version', '0')) < number(self.version)  # the first ones did not say their version
+
+    def _replace(self):
+        if self.closed or not self.state or not self._older(self.state): self.looking = False; return False
+        on = {p['fp'] for p in self.state['peers'] if p['state'] == 'on'}
+        runs = any(x['peer'] in on and not x.get('problem') for x in self.state['outs'] + self.state['ins']) and time.monotonic() - self.stir < 10
+        if runs or self.engaged(): GLib.timeout_add(500, self._replace); return False  # first the files that are moving, and no pairing cut off
+        self.looking = False
+        try:
+            c = self.conn.get_socket().get_credentials(); pid = c.get_unix_pid()
+            if self.ended not in (None, pid): return False  # the one started instead is no newer: once is enough
+            if c.get_unix_user() == os.getuid() and os.path.basename(os.readlink(f'/proc/{pid}/exe')).split(' ')[0] == 'pcinterlinkd':
+                if self.ended is None: os.kill(pid, signal.SIGTERM)
+                self.ended = pid
+        except (GLib.Error, OSError) as e: print('the older background program stays:', e)
+        return False
 
     def close(self, leave_running):
         self.closed = True

@@ -161,7 +161,7 @@ try:
     click('older'); q = heard('texts_open'); check('older ones', q['before'] == M[0]['at']); tx(t='talk', id='7', before=q['before'], list=[{'id': '1', 'at': N - 99999, 'text': 'the very first', 'me': False}], more=False); until('joined', lambda: has('the very first', 'long ladder') and not app.win.find('do-older'))
     write('reply', 'On Sat'); tx(t='texts', state='ready', list=[dict(L[0], last='Or Sunday?', at=N), *L[1:]]); check('reads again', heard('texts_open')['id'] == '7'); tx(t='talk', id='7', list=M + [{'id': '103', 'at': N, 'text': 'Or Sunday?', 'me': False}], more=True); until('the new one', lambda: has('Or Sunday?')); check('half an answer stays', app.win.find('do-reply').get_text() == 'On Sat')
     write('reply', 'Saturday is fine'); click('reply-send'); g = heard('text_send'); check('goes to the phone', (g['id'], g['text']) == ('7', 'Saturday is fine') and has('On its way') and app.win.find('do-reply').get_text() == '')
-    tx(t='text_sent', ref=g['ref'], state='failed', why='signal'); until('honest', lambda: has('Not sent. The phone has no signal')); check('what was just written is in sight', in_sight('Saturday is fine')); shot('33-text-failed'); problems('text failed'); click('again-0'); g2 = heard('text_send'); check('a new order', g2['ref'] != g['ref']); tx(t='text_sent', ref=g2['ref'], state='sent'); heard('texts_open'); tx(t='talk', id='7', list=M + [{'id': '104', 'at': N + 1, 'text': 'Saturday is fine', 'me': True}], more=True); until('sent', lambda: not has('On its way') and words().count('Saturday is fine') == 1)
+    tx(t='text_sent', ref=g['ref'], state='failed', why='signal'); until('honest', lambda: has('Not sent. The phone has no signal')); until('what was just written is in sight', lambda: in_sight('Saturday is fine'), 3); shot('33-text-failed'); problems('text failed'); click('again-0'); g2 = heard('text_send'); check('a new order', g2['ref'] != g['ref']); tx(t='text_sent', ref=g2['ref'], state='sent'); heard('texts_open'); tx(t='talk', id='7', list=M + [{'id': '104', 'at': N + 1, 'text': 'Saturday is fine', 'me': True}], more=True); until('sent', lambda: not has('On its way') and words().count('Saturday is fine') == 1)
     click('talk-2'); check('cannot be answered', has('cannot be answered from here') and not app.win.find('do-reply'))
     phone.stop(); until('gone with the phone', lambda: has('Not connected') and not has('Ines') and not app.win.talks); phone.start(); e = phone.watch(); until('line', lambda: pc.on(phone))
     left = subprocess.run(['grep', '-rlE', 'long ladder|Garage Holm|Saturday is fine', S, pc.dir], capture_output=True, text=True).stdout; check('no text in any file of the PC ' + left, not left)
@@ -256,6 +256,26 @@ try:
     for turn, stay, after in (('on', True, True), ('off again in a later window', False, False), ('off from the start', False, False)):
         json.dump({'stay': stay}, open(f'{two}/config/{A.APP["id"]}/window.json', 'w')); w = subprocess.Popen([sys.executable, ROOT + '/pc/window/app.py'], env=env2, stderr=subprocess.DEVNULL)
         until('it runs', lives); run(1.5); w.terminate(); until('window closed', lambda: w.poll() is not None); run(1); check(f'stay connected, {turn}', lives() == after)
+    # ---- after an update: the older background program goes by itself, but not in the middle of a file
+    OLD = ROOT + '/out/old/pc/target/debug/pcinterlinkd'
+    if os.path.exists(OLD):
+        def inside(**k):
+            c = so.socket(so.AF_UNIX); c.settimeout(5); c.connect(f'{two}/run/{A.APP["id"]}.sock'); c.sendall((json.dumps({'n': 1, **k}) + '\n').encode()); f = c.makefile()
+            while True:
+                v = json.loads(f.readline())
+                if v.get('n') == 1: c.close(); return v['is']
+        conf = f'{two}/config/{A.APP["id"]}/window.json'; log = open(S + '/old.txt', 'w')
+        for stay in (True, False):
+            old = subprocess.Popen([OLD, '--socket', f'{two}/run/{A.APP["id"]}.sock', '--no-mdns', '--port', '47190'], env=env2, stderr=log); until('the old one runs', lives); check('it says no version', 'version' not in inside(do='status')); me = inside(do='status')['me']['fp']
+            json.dump({'stay': stay}, open(conf, 'w')); w = subprocess.Popen([sys.executable, ROOT + '/pc/window/app.py'], env=env2, stderr=subprocess.DEVNULL)
+            until('the old one went', lambda: old.poll() is not None); until('the new one came', lambda: lives() and inside(do='status').get('version') == A.APP['version'], 20); check('the same PC', inside(do='status')['me']['fp'] == me)
+            run(1.5); w.terminate(); until('window closed', lambda: w.poll() is not None); run(1); check(f'after the update, stay connected {"on" if stay else "off"}', lives() == stay)
+            if stay: inside(do='quit'); until('ended', lambda: not lives())
+    c = app.win.c; kills = []; real = A.os.kill; A.os.kill = lambda *a: kills.append(a); was, c.version = c.version, '99.0.0'; prog, c.program = c.program, c.program or 'x'
+    pc.slow(1); pc.send(phone, make(pc, 'long.bin', 6_000_000)); until('on the way', lambda: app.win.moving); run(1.5); check('no restart while a file moves', app.win.moving and not kills)
+    until('restart after it', lambda: kills, 30); pc.slow(0); check('the file is there', any(x['name'] == 'long.bin' and x['ok'] for x in pc.status()['past'])); run(1.5); check('only once', len(kills) == 1 and kills[0][0] == pc.proc.pid)
+    A.os.kill, c.version, c.program = real, was, prog
+    app.show_page('settings'); check('the version in the settings', has(A.APP['name'] + ' ' + A.APP['version']))
     # ---- first steps
     app.show_page('settings'); click('first-steps'); steps = json.load(open(ROOT + '/shared/first-steps.json')); check('first steps, all of them', has('First steps', *[x['title'] for x in steps])); shot('34-first-steps'); problems('first steps'); click('close'); check('closed', not has(steps[0]['title']))
     # ---- background program dies, window lives

@@ -42,7 +42,7 @@ fn main() -> io::Result<()> {
     let usage = |x: &str| io::Error::new(io::ErrorKind::InvalidInput, format!("unknown or incomplete option {x}"));
     while let Some(k) = a.next() {
         if k == "--version" {
-            println!("{} {}", app("name"), env!("CARGO_PKG_VERSION"));
+            println!("{} {}", app("name"), app("version"));
             return Ok(());
         }
         if k == "--no-mdns" {

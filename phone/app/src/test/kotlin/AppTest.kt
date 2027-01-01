@@ -17,7 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
-import org.robolectric.annotation.Config as Setup
+import org.robolectric.annotation.Config as With
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
@@ -28,7 +28,7 @@ import java.security.cert.X509Certificate
 import kotlin.concurrent.thread
 
 /** Runs the real app without a phone: its screens, its own TLS, and a PC played by the same line code. */
-@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @Setup(sdk = [36], qualifiers = "w411dp-h891dp-night-420dpi", application = TestApp::class, shadows = [PretendModem::class])
+@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @With(sdk = [36], qualifiers = "w411dp-h891dp-night-420dpi", application = TestApp::class, shadows = [PretendModem::class])
 class AppTest {
     @get:Rule val r = createAndroidComposeRule<MainActivity>()
     private val out = File(System.getProperty("pictures")!!).apply { mkdirs() }
@@ -44,6 +44,46 @@ class AppTest {
     private fun top(i: Int = 0) { r.onNode(hasScrollToIndexAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex) { it(i) }; settle() }
     private fun scroll(t: String) { for (i in 0..30) { try { top(i) } catch (e: IllegalArgumentException) { break }; if (sees(t)) { settle(); return } }; shot("fail"); fail("not on this page: $t") }
 
+    /** Out to Android and back, with what the user did there. */
+    private fun there(what: () -> Unit = {}) { val s = r.activityRule.scenario; s.moveToState(androidx.lifecycle.Lifecycle.State.CREATED); what(); s.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); settle() }
+    private fun listener(on: Boolean) { android.provider.Settings.Secure.putString(r.activity.contentResolver, "enabled_notification_listeners", if (on) r.activity.packageName + "/Notes" else "") }
+    private fun gone() = Shadows.shadowOf(r.activity).nextStartedActivity?.action
+    /** Android's answer to the question on the screen. */
+    private fun answer(yes: Boolean) { val a = Shadows.shadowOf(r.activity); val q = a.lastRequestedPermission; val app = Shadows.shadowOf(r.activity.application); if (yes) app.grantPermissions(*q.requestedPermissions) else app.denyPermissions(*q.requestedPermissions)
+        org.robolectric.util.ReflectionHelpers.setField(android.app.Activity::class.java, r.activity, "mHasCurrentPermissionsRequest", false) // Android does this itself
+        r.activity.onRequestPermissionsResult(q.requestCode, q.requestedPermissions, IntArray(q.requestedPermissions.size) { if (yes) 0 else -1 }); while (gone() != null) { }; settle() }
+
+    /** The guided setup after the first PC: every page, refused and allowed, later, and closed in the middle. */
+    private fun setup() {
+        val app = Shadows.shadowOf(r.activity.application); val sms = arrayOf(android.Manifest.permission.READ_SMS, android.Manifest.permission.SEND_SMS); val nm = Shadows.shadowOf(r.activity.getSystemService(android.app.NotificationManager::class.java))
+        app.denyPermissions(*sms); nm.setNotificationsEnabled(false); while (gone() != null) { }; tap("Done, connect them")
+        // 1. word about files: no, then yes in Android's settings; the tick comes by itself
+        until("Hear when a file arrives"); shot("40-setup-files"); tap("Allow it"); answer(false); until("Your phone said no"); tap("Open its settings"); assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, gone())
+        there { nm.setNotificationsEnabled(true) }; until("Your phone tells you about files"); shot("41-setup-tick"); tap("Next")
+        // 2. awake
+        until("Stay connected while the screen is off"); shot("42-setup-awake"); tap("Let it stay awake"); assertEquals(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, gone()); there(); until("Let it stay awake")
+        // the app is closed in the middle: the same page again
+        r.activityRule.scenario.recreate(); settle(); until("Stay connected while the screen is off")
+        val power = Shadows.shadowOf(r.activity.getSystemService(android.os.PowerManager::class.java)); there { power.setIgnoringBatteryOptimizations(r.activity.packageName, true) }; until("The line stays on"); tap("Next")
+        // 3. notifications: Android blocks them, the way around comes at once
+        until("See this phone’s notifications"); shot("43-setup-notifications"); tap("Turn on notifications"); assertEquals(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS, gone()); there()
+        until("Notifications are still off"); until("Allow restricted settings"); shot("44-blocked"); r.onNode(hasScrollAction()).performTouchInput { swipeUp() }; shot("45-blocked-below")
+        tap("Open App info"); assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, gone()); there(); until("Notifications are still off"); tap("Try again"); assertEquals(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS, gone())
+        there { listener(true) }; until("Notifications are on"); assertNull(Setup.blocked); assertTrue(Link.pref("notes", false)); tap("Next")
+        // 4. text messages: refused, later
+        until("Read and answer text messages"); shot("46-setup-texts"); tap("Turn on text messages"); answer(false); until("Text messages are still off"); shot("47-blocked-texts"); tap("Later"); until("Read and answer text messages"); assertFalse(Link.pref("texts", false)); tap("Later")
+        until("This phone is set up"); until("press “Turn on”"); shot("48-setup-end"); tap("Done"); until("Send a file"); assertNull(Setup.now())
+        r.activityRule.scenario.recreate(); settle(); until("Send a file")
+        // ---- turned off again in Android's own settings: said where the switch is
+        there { listener(false) }; tap("Messages"); until("Android keeps the notifications off"); shot("49-taken-back"); tap("Show me how"); until("Notifications are still off"); there { listener(true) }; until("by itself") { Setup.blocked == null }; until("Only from the apps below")
+        // the switch itself leads there too; "later" means off, also if Android allows it some day
+        there { listener(false) }; until("Blocked by Android"); r.onNode(hasText("Blocked by Android") and isOn()).assertExists(); tap("Notifications"); until("switched off") { !Link.pref("notes", false) }; assertFalse(sees("Blocked by Android")); tap("Notifications"); gone(); there(); until("Notifications are still off"); tap("Later"); until("What may your devices show"); assertFalse(sees("Android keeps")); there { listener(true) }; assertFalse(Setup.done("notes")); listener(false)
+        tap("Text messages"); answer(false); until("Text messages are still off"); tap("Try again"); answer(true); until("With names from my contacts"); tap("Text messages"); until("off") { !Texts.on() }
+        // again from the settings
+        tap("Settings"); scroll("${Link.app.getString(R.string.app_name)} ${Link.app.getString(R.string.version)}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices."); scroll("Set up this phone"); tap("Set up this phone"); until("Your phone tells you about files"); tap("Next"); until("The line stays on"); tap("Next"); until("See this phone’s notifications"); tap("Later"); until("Read and answer text messages"); tap("Later"); until("This phone is set up"); assertFalse(sees("press “Turn on”")); tap("Done"); until("My devices")
+        tap("Home"); top(); Link.word = null; power.setIgnoringBatteryOptimizations(r.activity.packageName, false); Link.touch()
+    }
+
     @Test fun everything() {
         r.mainClock.autoAdvance = false
         until("Your phone and your PC"); shot("01-first-start")
@@ -56,7 +96,7 @@ class AppTest {
         join(code()); until("Same words on both?"); shot("02-words"); tap("No, start over");  until("You said the words differ"); shot("03-words-differ"); assertTrue(pc.state.peers.isEmpty())
         until("free again") { Link.pairing?.busy == false }
         join(code()); until("Same words on both?"); tap("Yes, the same"); until("Now say yes on the PC too"); until("pc answers") { pc.answer(true) || Link.pairing?.step == 3 }
-        until("What do you call them?"); shot("04-names"); tap("Done, connect them"); settle(); Link.onMain { Link.pairing = null }
+        until("What do you call them?"); shot("04-names"); setup()
         until("Connected"); until("Send a file"); shot("05-home")
         val me = pc.state.peers[0].fp; val it_ = pc.me.fp
         // ---- from the PC to the phone, through Android's own folder for downloads

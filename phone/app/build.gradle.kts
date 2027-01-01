@@ -12,9 +12,10 @@ android {
         applicationId = about["id"]
         minSdk = 29 // the first Android with TLS 1.3
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = about["version"]!!.split('.').fold(0) { n, x -> n * 100 + x.toInt() } // 0.1.2 is 102
+        versionName = about["version"]
         resValue("string", "app_name", about["name"]!!)
+        resValue("string", "version", about["version"]!!)
     }
     buildFeatures { compose = true; resValues = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

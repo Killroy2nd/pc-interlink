@@ -687,7 +687,7 @@ impl Hub {
                 "folder": p.folder.clone().unwrap_or_else(|| self.cfg.downloads.join(names::clean(&p.name))), "addrs": p.addrs})
         }).collect();
         let unsaved = self.store.lock().unwrap().unsaved;
-        self.look(|s| json!({"me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
+        self.look(|s| json!({"version": crate::app("version"), "me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
             "peers": peers, "outs": s.outs, "ins": s.ins, "past": s.past, "log": s.log, "unsaved": unsaved, "remote": self.remote_status()}))
     }
 }

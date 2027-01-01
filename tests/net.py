@@ -2,7 +2,7 @@
 """A little private network for the tests: devices that are programs of their own, each with
 its own address, joined by a switch. Lives in its own namespaces, so nothing of the real PC's
 network, firewall or disks is touched. Needs no root."""
-import json, os, shutil, signal, socket, struct, subprocess, sys, time
+import glob, json, os, shutil, signal, socket, struct, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PC_BIN = os.path.join(ROOT, 'pc/target/debug/pcinterlinkd')
@@ -72,7 +72,8 @@ class Device:
     count = 0
     all = []
 
-    def __init__(self, name, ip, kind='pc', port=47110, args=FAST, java=False, mdns=False, desktop=False):
+    def __init__(self, name, ip, kind='pc', port=47110, args=FAST, java=False, mdns=False, desktop=False, old=False):
+        self.old = old  # the programs of an earlier version, see dev/old.sh
         Device.count += 1; Device.all.append(self)
         self.n, self.name, self.ip, self.kind, self.port, self.args, self.java, self.mdns = Device.count, name, ip, kind, port, args, java, mdns
         self.dir = f'/mnt/d{self.n}'
@@ -106,9 +107,9 @@ class Device:
 
     # ---- the program ----
     def start(self):
-        cmd = [PC_BIN]
+        old = ROOT + '/out/old' if self.old else None; cmd = [old + '/pc/target/debug/pcinterlinkd' if old else PC_BIN]
         if self.java:
-            cmd = [os.environ['JAVA'], '-Xmx200m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-cp', os.environ['PHONE_CP'], 'io.github.killroy2nd.pcinterlink.tool.MainKt']
+            cmd = [os.environ['JAVA'], '-Xmx200m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-cp', ':'.join(glob.glob(old + '/phone/tool/build/install/tool/lib/*.jar') + [x for x in os.environ['PHONE_CP'].split(':') if 'conscrypt' in x]) if old else os.environ['PHONE_CP'], 'io.github.killroy2nd.pcinterlink.tool.MainKt']
         cmd += ['--dir', self.dir + '/data', '--downloads', self.down, '--socket', self.sock, '--name', self.name, '--kind', self.kind, '--port', str(self.port)] + self.args
         if not self.mdns:
             cmd.append('--no-mdns')

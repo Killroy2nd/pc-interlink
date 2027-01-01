@@ -3,7 +3,7 @@
 Phone and PC, joined: files, notifications and a remote between an Android phone and a Linux PC, over your own Wi-Fi.
 No account, no server, no advertising, no counting.
 
-**State: an early version. It has not yet been tried on a real phone.** What is here passes its tests, which run the real PC program, the real phone code and a pretend Android and desktop. There are no finished downloads yet; you build it yourself, and for the PC one script does that.
+**State: an early version. With a real phone, only linking it to one PC, connecting, and sending a picture to the PC have been tried so far.** What is here passes its tests, which run the real PC program, the real phone code and a pretend Android and desktop. There are no finished downloads yet; you build it yourself, and for the PC one script does that.
 
 | | |
 |---|---|
@@ -53,6 +53,7 @@ Gradle comes by itself through the wrapper, checked against its checksum.
 ```
 dev/apk.sh           # builds into out/new
 dev/apk.sh --swap    # moves the finished files to out/
+dev/app-version.py next  # counts the version up, for both apps
 ```
 
 This gives `out/PC-Interlink-debug.apk`, signed with the debug key of your own PC. (`PC-Interlink-small.apk` is the same app, made smaller; it is the less tested one.) Keep that key (usually `~/.android/debug.keystore`): an app signed with another key cannot be installed over this one.
@@ -72,7 +73,7 @@ Useful, if present: `wpctl` (WirePlumber) for the volume, and [`ddcutil`](https:
 
 ### 3. Join them
 
-Open PC Interlink on the PC and follow it, or take [the first ten minutes](docs/first-ten-minutes.md) beside it. If you did step 1 first, it offers the app to your phone as a QR code. You can also copy the APK over by cable. Android warns about apps from outside a store; for notifications it may also want *App info → three dots → Allow restricted settings*.
+Open PC Interlink on the PC and follow it, or take [the first ten minutes](docs/first-ten-minutes.md) beside it. If you did step 1 first, it offers the app to your phone as a QR code. You can also copy the APK over by cable. Android warns about apps from outside a store; for notifications, and from Android 15 on for text messages, it may also want *App info → three dots → Allow restricted settings*. That entry only shows up after Android has refused the switch once; the app shows the way when it happens.
 
 If your PC has a firewall, it must let in TCP port 47110 from your home network, and UDP port 5353 (mDNS) for finding each other. Handing over the app by QR code uses a random TCP port while that page is open.
 
@@ -122,7 +123,7 @@ The PC checks the switches for remote and power itself. A phone can only name on
 
 ## Known limits
 
-- Not yet tried on a real phone. Untested there: Android's key store, its TLS, its network search, and how well the line survives its sleep.
+- On a real phone only linking, connecting and sending a picture to the PC have been tried, with one phone and one PC. Not yet tried there: everything else, and how well the line survives its sleep.
 - On the PC only tested with a pretend desktop: the real question for remote control, real players, real turning off.
 - Text messages have only been tried with a pretend phone so far. Each answer costs what a text costs; the phone sends at most 20 in ten minutes this way. Your PC also sees codes that arrive by SMS: leave it off if you do not want that.
 - No clipboard that follows by itself, no connection from outside your home.

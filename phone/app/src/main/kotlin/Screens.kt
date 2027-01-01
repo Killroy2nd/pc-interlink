@@ -74,6 +74,8 @@ private fun typeIcon(n: String) = when (n.substringAfterLast('.', "").lowercase(
                 Link.ringing -> Column(Modifier.align(Alignment.Center).padding(24.dp), Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) { Icon("ring", 90.dp, C.mark); H("Here I am!", size = 40.sp); Big("Stop ringing", "You found it", "ok") { Link.ring(false, "") } }
                 Link.pairing != null -> PairPage(Link.pairing!!)
                 Link.state().peers.isEmpty() -> First()
+                Setup.blocked != null -> BlockedPage(Setup.blocked!!)
+                Setup.now() != null -> SetupPage(Setup.now()!!)
                 else -> Main(here)
             }
             Toast(Modifier.align(Alignment.BottomCenter))
@@ -173,7 +175,8 @@ private fun copied(p: Peer) {
 @android.annotation.SuppressLint("BatteryLife") // the whole point of the app is a line that holds
 @Composable private fun Awake() { val c = LocalContext.current; Card {
     T("Your phone may put the line to sleep", bold = true); Soft("To save battery, it cuts off apps nobody looks at. It asks once. Say “Allow”.")
-    Btn("Let it stay awake", Modifier.fillMaxWidth(), "sun") { try { c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.packageName))) } catch (_: Exception) { c.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } } } }
+    Btn("Let it stay awake", Modifier.fillMaxWidth(), "sun") { stayAwake(c) } } }
+fun stayAwake(c: android.content.Context) = try { c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.packageName))) } catch (_: Exception) { c.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
 
 private fun LazyListScope.devices(h: Here, s: State) {
     items(s.peers, { "d" + it.fp }) { q -> Device(h, q.fp, q.name, pictureOf(q.pic, q.kind.ifEmpty { "pc" }), stateWord(q)) }
@@ -231,25 +234,24 @@ private fun LazyListScope.files(h: Here, s: State, p: Peer, send: () -> Unit, fo
 private fun LazyListScope.messages(p: Peer) {
     val seen = Link.prefs.getStringSet("seen", emptySet())!!.toList(); val quiet = Link.prefs.getStringSet("quiet", emptySet())!!
     val allowed = Notes.allowed(Link.app); val on = allowed && Link.pref("notes", false)
+    // wanted here, but Android keeps it off: never allowed, or taken back in its settings
+    listOf("notes" to (Link.pref("notes", false) && !allowed), "texts" to (Link.pref("texts", false) && Texts.there() && !Texts.allowed())).filter { it.second }.forEach { (k, _) -> item("blocked-$k") { Card(back = C.badBg) {
+        H(if (k == "notes") "Android keeps the notifications off" else "Android keeps the text messages off"); T("You turned them on here, but Android does not let them through."); Btn("Show me how", Modifier.fillMaxWidth(), kind = "go") { Setup.blocked = k } } } }
     item { Soft("What may your devices show from this phone?") }
     item { TextSwitches(p) }
-    item { val c = LocalContext.current; Card(gap = 0.dp) { SwitchRow("Notifications", if (on) "Only from the apps below" else "Your phone asks for permission first", on) { v -> Link.keep("notes", v); Notes.set(); if (v && !Notes.allowed(c)) Notes.ask(c) } } }
+    item { val c = LocalContext.current; Card(gap = 0.dp) { val want = Link.pref("notes", false); SwitchRow("Notifications", if (on) "Only from the apps below" else if (want) "Blocked by Android" else "Your phone asks for permission first", want) { v -> if (v) Setup.askNotes(c) else { Link.keep("notes", false); Notes.set() } } } }
     if (on && Link.hub?.wantsNotes(p.fp) != true) item { Soft("Now turn them on in ${p.name} too: Messages, Show notifications.") }
     if (on) { item { H("Apps") }
         if (seen.isEmpty()) item { Soft("Apps show up here with their first notification.") }
         else item { Card(gap = 0.dp) { seen.map { it to Notes.label(Link.app, it) }.sortedBy { it.second.lowercase() }.forEachIndexed { i, (k, l) -> if (i > 0) Line(); SwitchRow(l, null, k !in quiet) { v -> Link.keep("quiet", if (v) quiet - k else quiet + k); Notes.set() } } } } }
-    if (!on || Texts.there() && !Texts.on()) item { val c = LocalContext.current; Card { T("My phone blocks a switch", bold = true); Soft("For apps from outside a store, Android wants one more step: open App info, tap the three dots at the top, then “Allow restricted settings”. After that the switch works.")
-        Btn("Open App info", Modifier.fillMaxWidth()) { c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName))) } } }
 }
 
 @Composable private fun TextSwitches(p: Peer) {
-    val c = LocalContext.current; val on = Texts.on(); var no by remember { mutableStateOf(false) }
+    val c = LocalContext.current; val on = Texts.on(); val ask = rememberAskTexts()
     val askNames = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Link.keep("names", it); Texts.set() }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { no = !Texts.allowed(); Link.keep("texts", !no); Texts.set() }
     if (!Texts.there()) return Card { T("Text messages", bold = true); Soft("This device has no phone part, so there are none to show.") }
     Card(gap = 0.dp) {
-        SwitchRow("Text messages", if (on) "Read and answer them on your PC" else "Your phone asks for permission first", on) { v -> if (v && !Texts.allowed()) ask.launch(Texts.need) else { Link.keep("texts", v); Texts.set() } }
-        if (no && !on) Soft("Your phone said no. If it does not ask any more, see “My phone blocks a switch” below.", Modifier.padding(bottom = 12.dp))
+        val want = Link.pref("texts", false); SwitchRow("Text messages", if (on) "Read and answer them on your PC" else if (want) "Blocked by Android" else "Your phone asks for permission first", want) { v -> if (v) ask() else { Link.keep("texts", false); Texts.set() } }
         if (on) { Line(); SwitchRow("With names from my contacts", "Without it your PC shows the numbers", Texts.names()) { v -> if (v && c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) askNames.launch(Manifest.permission.READ_CONTACTS) else { Link.keep("names", v); Texts.set() } }
             Line(); Soft(if (Link.hub?.wantsTexts(p.fp) != true) "Now turn them on in ${p.name} too: Messages, Texts." else "Answers go out from this phone and cost what a text costs. Your PC keeps no copy.", Modifier.padding(vertical = 12.dp)) }
     }
@@ -281,9 +283,10 @@ private fun LazyListScope.settings(h: Here, s: State, p: Peer, folder: (Peer) ->
     item { H("Stay connected to ${p.name}") }
     items(KEEP, { it.first }) { (k, a, b) -> Choice(a, b, p.keep == k) { Link.order { it.setKeep(p.fp, k) } } }
     if (!Link.staysAwake()) item { Awake() }
+    item { Btn("Set up this phone", Modifier.fillMaxWidth(), "set", "line") { Setup.go(0) } }
     item { H("Look") }
     item { Segment(listOf("" to "Like the phone", "dark" to "Dark", "light" to "Light"), Link.prefs.getString("theme", "")!!) { Link.keep("theme", it) } }
-    item { Soft("${Link.app.getString(R.string.app_name)} 0.1. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.") }
+    item { Soft("${Link.app.getString(R.string.app_name)} ${Link.app.getString(R.string.version)}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.") }
 }
 
 // ---- adding a PC ----
@@ -296,7 +299,6 @@ private fun LazyListScope.settings(h: Here, s: State, p: Peer, folder: (Peer) ->
 
 @Composable private fun PairPage(p: Pairing) {
     val c = LocalContext.current; BackHandler { leave(p) }
-    val tell = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Link.pairing = null }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp, 16.dp), Arrangement.spacedBy(20.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { (1..3).forEach { Box(Modifier.weight(1f).height(6.dp).background(if (it <= p.step) C.rope else C.line, RoundedCornerShape(3.dp))) }; if (p.step < 3) IconBtn("x", "Close") { leave(p) } }
         when (p.step) {
@@ -330,8 +332,7 @@ private fun LazyListScope.settings(h: Here, s: State, p: Peer, folder: (Peer) ->
                     Card { Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { Picture(pb, true); Column { Soft("Your PC"); Field(b, focus = false, change = { b = it; touched = true }) { } } }; Pictures(pb) { pb = it; touched = true } }
                     Btn("Done, connect them", Modifier.fillMaxWidth(), kind = "go", high = 68.dp) {
                         Link.order { if (a != s.name || pa != s.pic) it.setMe(a, pa); if (touched) it.rename(o.fp, b, pb) }
-                        if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) tell.launch(Manifest.permission.POST_NOTIFICATIONS) else Link.pairing = null }
-                    if (Build.VERSION.SDK_INT >= 33) Soft("Your phone then asks whether we may tell you when a file arrives.")
+                        Link.pairing = null }
                 }
             }
         }

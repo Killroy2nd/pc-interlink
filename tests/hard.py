@@ -525,6 +525,29 @@ def every_choice_survives():
 
 
 @test
+def installed_over_the_old_one():
+    """Linked and set up with the version people have; then the new programs on the same folders, first on one side, then on both."""
+    if not os.path.exists(net.ROOT + '/out/old/pc/target/debug/pcinterlinkd'): return print('    skipped: first dev/old.sh')
+    a, b = duo(old=True, desktop=True); d = a.dir + '/elsewhere'; os.mkdir(d); e = b.dir + '/phone-place'; os.mkdir(e); b.ask('folder', peer=a.fp_, path=e); n = 0; runs = lambda x: 'out/old' in open(f'/proc/{x.proc.pid}/cmdline').read()
+    a.ask('folder', peer=b.fp_, path=d); a.ask('keep', peer=b.fp_, mode='always'); a.ask('rename', peer=b.fp_, name='Trail phone', pic='phone'); a.ask('rename', name='Attic', pic='tower')
+    for w in ('texts', 'notes'): a.ask(w, peer=b.fp_, on=True)
+    for w in ('control', 'power'): a.ask('allow', peer=b.fp_, what=w, on=True)
+    look = lambda: ({k: a.peer(b)[k] for k in ('fp', 'folder', 'keep', 'name', 'pic', 'line', 'notes_on', 'texts_on', 'may_control', 'may_power')}, a.status()['me'], b.peer(a)['keep'], b.peer(a)['name'], b.peer(a)['fp'], json.load(open(b.dir + '/data/state.json'))['peers'][0]['folder'], b.status()['me'], len(a.status()['past']))
+    wait('names on both', lambda: b.peer(a)['name'] == 'Attic' and b.status()['me']['name'] == 'Trail phone'); before = look()
+    for pc_old, phone_old in ((False, True), (True, False), (False, False), (True, True), (False, False)):
+        for x, o in ((a, pc_old), (b, phone_old)): x.stop(); x.old = o; x.start()
+        how = f'PC {"old" if pc_old else "new"}, phone {"old" if phone_old else "new"}'
+        wait('line, ' + how, lambda: a.on(b) and b.on(a)); assert look() == before, (how, before, look()); assert (runs(a), runs(b)) == (pc_old, phone_old), how
+        for x, y in ((a, b), (b, a)):
+            n += 1; src = make(x, f'over-{n}.bin', 200_000) ; x.send(y, src); wait('file, ' + how, lambda: any(p['name'] == f'over-{n}.bin' and p['ok'] for p in y.status()['past']))
+        before = look()
+        b.ask('say', peer=a.fp_, msg={'t': 'note', 'id': how, 'app': 'Post', 'title': 'x', 'text': how, 'answer': False}); wait('notification, ' + how, lambda: any(x['text'] == how for x in a.peer(b)['notes']))
+        time.sleep(2.1)  # the old ones lose a second choice within a second
+        a.ask('keep', peer=b.fp_, mode='home'); wait('choice, ' + how, lambda: b.peer(a)['keep'] == 'home'); time.sleep(2.1); a.ask('keep', peer=b.fp_, mode='always'); wait('back', lambda: b.peer(a)['keep'] == 'always')
+        v = 20 + n; b.ask('say', peer=a.fp_, msg={'t': 'media', 'vol': v}); wait('volume, ' + how, lambda: [x[1] for x in a.told('vol')][-1:] == [f'0.{v}']); print('    good:', how, flush=True)
+
+
+@test
 def notes_end_with_the_line():
     """What was cleared on the phone while it was away must not stay here."""
     a, b = duo(); say = lambda **m: b.ask('say', peer=a.fp_, msg=m); n = lambda: [x['id'] for x in a.peer(b)['notes']]

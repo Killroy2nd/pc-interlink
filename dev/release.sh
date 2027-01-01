@@ -9,7 +9,7 @@ GLIBC=2.39 # the newest the program may ask for. GTK 4.16, which the window need
 [ "$(uname -m)" = x86_64 ] || { echo "only on x86-64"; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "first commit what is changed here"; exit 1; }
 command -v objdump > /dev/null || { echo "needs objdump (binutils)"; exit 1; }
-V=$(sed -n 's/^version = "\(.*\)"/\1/p' pc/Cargo.toml | head -1); NAME=pc-interlink-$V-linux-x86_64
+python3 dev/app-version.py; V=$(sed -n 's/^version=//p' app.conf); NAME=pc-interlink-$V-linux-x86_64
 O=$R/out/release; T=$O/build; P=$O/$NAME; S=$O/src; rm -rf "$P" "$S"; mkdir -p "$P" "$S"
 git archive HEAD | tar -x -C "$S" # exactly the commit, whatever happens in the work folder meanwhile
 C=${CARGO_HOME:-$HOME/.cargo}; U=${RUSTUP_HOME:-$HOME/.rustup}; [ -d "$R/tools/cargo" ] && C=$R/tools/cargo && U=$R/tools/rustup

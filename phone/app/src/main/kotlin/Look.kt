@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -44,12 +45,12 @@ import kotlin.math.sin
 
 /* Colours, typeface, icons, the rope and the small parts of every screen, all after the design page. */
 
-class Colors(val bg: Color, val surface: Color, val raised: Color, val line: Color, val ink: Color, val soft: Color, val slack: Color, val edge: Color, val bad: Color, val badBg: Color, val mark: Color) {
+class Colors(val bg: Color, val surface: Color, val raised: Color, val line: Color, val ink: Color, val soft: Color, val slack: Color, val edge: Color, val bad: Color, val badBg: Color, val mark: Color, val good: Color) {
     val rope = Color(0xFFFFB81C); val dark = Color(0xFFA86400); val onRope = Color(0xFF1D1400)
     fun named(k: String) = when (k) { "bg" -> bg; "surface" -> surface; "raised" -> raised; "line" -> line; "ink" -> ink; "soft" -> soft; "slack" -> slack; "rope" -> rope; "rope-dark" -> dark; "on-rope" -> onRope; "bad" -> bad; else -> Color.Transparent }
 }
-val Dark = Colors(Color(0xFF0E1C21), Color(0xFF16282E), Color(0xFF1F353C), Color(0xFF35505A), Color(0xFFEEF4F2), Color(0xFFA9BCBE), Color(0xFF7D959B), Color(0xFF0E1C21), Color(0xFFFF8C70), Color(0xFF3A211C), Color(0xFFFFB81C))
-val Light = Colors(Color(0xFFE7EDEC), Color(0xFFFFFFFF), Color(0xFFEDF2F1), Color(0xFFC0CFCF), Color(0xFF10242B), Color(0xFF4A6067), Color(0xFF7A9097), Color(0xFF6B4200), Color(0xFFA8340F), Color(0xFFFBE6DE), Color(0xFFA86400))
+val Dark = Colors(Color(0xFF0E1C21), Color(0xFF16282E), Color(0xFF1F353C), Color(0xFF35505A), Color(0xFFEEF4F2), Color(0xFFA9BCBE), Color(0xFF7D959B), Color(0xFF0E1C21), Color(0xFFFF8C70), Color(0xFF3A211C), Color(0xFFFFB81C), Color(0xFF7FD79A))
+val Light = Colors(Color(0xFFE7EDEC), Color(0xFFFFFFFF), Color(0xFFEDF2F1), Color(0xFFC0CFCF), Color(0xFF10242B), Color(0xFF4A6067), Color(0xFF7A9097), Color(0xFF6B4200), Color(0xFFA8340F), Color(0xFFFBE6DE), Color(0xFFA86400), Color(0xFF1F7A43))
 val LocalColors = staticCompositionLocalOf { Dark }
 val C: Colors @Composable @ReadOnlyComposable get() = LocalColors.current
 
@@ -161,7 +162,7 @@ private val round = RoundedCornerShape(12.dp)
 }
 @Composable fun Place(words: String, before: String = "") = Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon("files", 20.dp, C.mark); T(before + words.replace("/", " / "), bold = true, lines = 2) }
 @Composable fun Step(n: Int, strong: String, rest: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    Box(Modifier.size(28.dp).border(2.dp, C.ink, CircleShape), Alignment.Center) { H("$n", size = 16.sp) }
+    Box(Modifier.size(with(LocalDensity.current) { maxOf(28.dp, 24.sp.toDp()) }).border(2.dp, C.ink, CircleShape), Alignment.Center) { H("$n", size = 16.sp) }
     Column { T(strong, bold = true); if (rest.isNotEmpty()) T(rest) }
 }
 @Composable fun Bar(f: Float, m: Modifier = Modifier) { val c = C; Canvas(m.fillMaxWidth().height(8.dp)) { val r = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()); drawRoundRect(c.raised, cornerRadius = r); drawRoundRect(c.rope, size = Size(size.width * f.coerceIn(0f, 1f), size.height), cornerRadius = r) } }

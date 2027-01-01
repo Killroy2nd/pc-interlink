@@ -9,7 +9,6 @@ from look import APP, Code, Icon, Picture, Rope, Switch
 from suite import Status
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-VERSION = '0.1'
 PAGES = ('home', 'files', 'messages', 'remote', 'connection', 'settings')
 NAV = [('home', 'Home', 'home'), ('files', 'Files', 'files'), ('messages', 'Messages', 'msg'), ('remote', 'Remote', 'remote'), ('connection', 'Connection', 'line'), ('settings', 'Settings', 'set')]
 KINDS = ('phone', 'tower', 'handheld', 'laptop', 'tv')
@@ -613,7 +612,7 @@ class Window(Gtk.ApplicationWindow):
         c = col(t('Show on this PC'), list_(*[self.switch(d['texts_on'], 'texts-' + d['fp'][:8], lambda on, d=d: (self._forget_texts(d['fp']), self.c.do('texts', peer=d['fp'], on=on)), 'Text messages from ' + d['name']) for d in self.peers()], *[self.switch(d['notes_on'], 'notes-' + d['fp'][:8], lambda on, d=d: self.c.do('notes', peer=d['fp'], on=on), 'Notifications from ' + d['name']) for d in self.peers()], c='card list')) if self.peers() else None
         f = col(t('This PC'), list_(self.switch(self.prefs['stay'], 'stay', pr('stay'), 'Stay connected when this window is closed', 'Otherwise the line ends with the window'), c='card list'))
         d = col(t(f'Stay connected to {p["name"]}'), self.keep_cards(p)) if p else None
-        g = text(f'{APP["name"]} {VERSION}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')
+        g = text(f'{APP["name"]} {APP["version"]}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')
         h = self.button('First steps', 'first-steps', lambda: self.set(sheet=('steps', None)), c='line')
         l, r = col(a, b, e, gap=18), col(c, f, d, h, g, gap=18); self._top(l); self._top(r)
         return col(text('Settings', 'cond h1'), box(l, r, gap=22, even=True), gap=18)
@@ -743,7 +742,7 @@ class Window(Gtk.ApplicationWindow):
     def gift_page(self):
         q = Code(qr.make(self.gift.url)); q.set_valign(Gtk.Align.CENTER)
         right = col(text('The app is on your phone' if self.gift.got else 'First the app', 'cond xl'), text('It was fetched. Open it there, then go on.' if self.gift.got else 'Point your phone’s own camera at this and open the link. The phone gets the app straight from this PC.', 's'),
-                    self.steps([('Same Wi-Fi as this PC.', 'The link works nowhere else, and only while this page is open.'), ('The phone warns once.', 'It does that with every app from outside a store. Allow your browser to install it.'), ('Tap Install, then Open.', '')]),
+                    self.steps([('Same Wi-Fi as this PC.', 'The link works nowhere else, and only while this page is open.'), ('The phone warns once.', 'It does that with every app from outside a store. Allow your browser to install it.'), ('Tap Install, then Open.', ''), ('Does a switch stay off later?', f'Try it once, then on the phone: Settings, Apps, {APP["name"]}, the three dots at the top right, “Allow restricted settings”. The app shows the way too. Files and the remote work without it.')]),
                     box(self.button('Go on', 'have-app', self.end_gift, c='go tall'), gap=10), gap=18, x=True); self.markup(right)
         return box(q, middle(right), gap=44)
     def give(self):
@@ -796,7 +795,7 @@ class App(Adw.Application):
         except (OSError, ValueError, AttributeError): pass
         if prefs['theme'] not in look.THEMES: prefs['theme'] = 'dark'
         look.theme(prefs['theme']); look.setup(Gdk.Display.get_default())
-        c = Client(self.socket, self.program, lambda s: self.win and self.win.on_state(s), lambda e: self.win and self.win.on_event(e), self.extra)
+        c = Client(self.socket, self.program, APP['version'], lambda: self.win and (self.win.code or self.win.pairing), lambda s: self.win and self.win.on_state(s), lambda e: self.win and self.win.on_event(e), self.extra)
         self.win = Window(self, c, prefs, f); self.win.connect('close-request', lambda _: self.end()); self.win.present()
     def end(self): self.win.end_gift(); self.win.c.close(self.win.prefs['stay']); self.win.status.end(); return False
 

@@ -14,7 +14,7 @@ steps = json.load(open(R + '/shared/first-steps.json'))
 def page():
     w = where(R); link = f'[{os.path.basename(w)}]({os.path.relpath(w, "docs")}#build-and-install)'
     o = ['# The first ten minutes', '', 'From nothing to files, notifications and the remote. Names in “quotes” are on buttons, switches and pages of PC Interlink; *slanted* ones belong to Android or to your desktop and may read a little differently there.', '',
-         f'Before this: the PC app is built and open ({link}). The same list is in it, under “Settings”, “First steps”. **The times come from tests with pretend devices, not yet from a real phone.**', '']
+         f'Before this: the PC app is built and open ({link}). The same list is in it, under “Settings”, “First steps”. **The times come from tests with pretend devices, not from a real phone.**', '']
     for i, s in enumerate(steps, 1):
         o += [f'## {i}. {s["title"]}', ''] + [f'- **{WHO[w]}:** {d}' for w, d in s['do']] + ['', f'**What happens:** {s["then"]}', '', f'**If not:** {s["ifnot"]}', '']
     return '\n'.join(o)
