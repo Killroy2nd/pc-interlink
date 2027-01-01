@@ -48,6 +48,9 @@ pub struct Out {
     pub tries: u32,
     /// set: waits for the user
     pub problem: Option<String>,
+    /// the phone's own app, asked for there or sent with the button for it
+    #[serde(default)]
+    pub app: bool,
 }
 
 /// A file on its way in.
@@ -85,6 +88,14 @@ pub struct Line {
     pub what: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PhoneApp {
+    pub path: PathBuf,
+    pub version: String,
+    pub size: u64,
+    pub mtime: i64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct State {
@@ -98,6 +109,8 @@ pub struct State {
     pub log: Vec<Line>,
     /// the desktop's word for "this was allowed already"
     pub desk_token: Option<String>,
+    /// the phone app this PC can hand on
+    pub phone_app: Option<PhoneApp>,
     /// how bright the screen was before "dim for the night"
     pub light_before: Option<u64>,
 }

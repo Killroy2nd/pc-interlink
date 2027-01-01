@@ -70,7 +70,7 @@ Before this: the PC app is built and open ([README.md](../README.md#build-and-in
 
 ## 8. Volume and brightness of the PC
 
-- **Phone:** On “Remote”, the bar at the top is the PC’s volume; the phone’s volume keys set it too while you are there. Tap the sun beside it for the brightness and “Dim for the night”.
+- **Phone:** On “Remote”, the bar at the top is the PC’s volume; the phone’s volume keys set it too while you are there. The button with the sun, “Brightness”, opens the brightness and “Dim for the night”.
 - **PC:** The brightness is on “Remote” there too.
 
 **What happens:** The sound follows at once, the screen within a second or two. “Back as before” brings the old brightness back.

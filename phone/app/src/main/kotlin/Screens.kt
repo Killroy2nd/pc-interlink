@@ -208,7 +208,7 @@ private fun LazyListScope.files(h: Here, s: State, p: Peer, send: () -> Unit, fo
     val f = h.filter
     if (f != "in") items(s.outs, { it.id }) { o -> Live(o.id, o.name, "To ${s.peer(o.peer)?.name}, ${size(o.size)}", o.peer, o.problem?.let { problem(it, s.peer(o.peer)?.name ?: "the PC") }) }
     if (f != "out") items(s.ins, { "i" + it.id }) { i -> Live(i.id, i.name, "From ${s.peer(i.peer)?.name}, ${size(i.size)}", i.peer, null) }
-    val past = s.past.asReversed().filter { it.ok && (f == "all" || (f == "in") == it.incoming) }.take(200)
+    val past = s.past.asReversed().filter { it.ok && (f == "all" || (f == "in") == it.incoming) && !(it.incoming && it.place == Updates.file.path) }.take(200)
     if (past.isEmpty() && s.outs.isEmpty() && s.ins.isEmpty()) item { Card { Soft("Nothing here yet. Files you send or receive show up with the folder they went to.") } }
     items(past, { "p" + it.id + it.incoming }) { Gone(it, s.peer(it.peer)?.name ?: "a device") }
 }
@@ -286,7 +286,30 @@ private fun LazyListScope.settings(h: Here, s: State, p: Peer, folder: (Peer) ->
     item { Btn("Set up this phone", Modifier.fillMaxWidth(), "set", "line") { Setup.go(0) } }
     item { H("Look") }
     item { Segment(listOf("" to "Like the phone", "dark" to "Dark", "light" to "Light"), Link.prefs.getString("theme", "")!!) { Link.keep("theme", it) } }
+    item { H("Updates") }; item { UpdateCard(s, p) }
     item { Soft("${Link.app.getString(R.string.app_name)} ${Link.app.getString(R.string.version)}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.") }
+}
+
+/** A newer copy of this app, from the PC or from GitHub. */
+@Composable internal fun UpdateCard(s: State, p: Peer) = Card {
+    val c = LocalContext.current; val u = Updates.now; val w = Modifier.fillMaxWidth(); Link.touched()
+    T("${c.getString(R.string.app_name)} ${Updates.mine}", bold = true)
+    if (!Updates.on) { Soft("Newer versions come from the store this app came from."); return@Card }
+    val pc = (listOf(p) + s.peers).firstOrNull { Link.isOn(it.fp) && Updates.onPc(it.fp) != null }
+    when (u.st) {
+        "looking" -> Soft("Asking GitHub …")
+        "loading" -> { T("Version ${u.version} is on its way …"); Bar(u.part ?: 0f) }
+        "allow" -> { H("One yes first", size = 22.sp); T("Android wants to know whether ${c.getString(R.string.app_name)} may install apps. Turn it on there and come back. It is only used for its own updates."); Btn("Open that setting", w, kind = "go") { Updates.allow(c) } }
+        "ready", "asking" -> { H("Version ${u.version} is here", size = 22.sp); Soft(u.words.ifEmpty { "Android asks you before it is installed. Your PC and your settings stay." }); Btn("Install", w, kind = "go") { Updates.install() } }
+        else -> {
+            if (u.st == "no") T(u.words, color = C.bad)
+            if (pc != null) { H("Version ${Updates.onPc(pc.fp)} is on ${pc.name}", size = 22.sp); Soft("It comes over your own line, and Android asks you before it is installed."); Btn("Update", w, kind = "go") { Updates.ask(pc.fp) } }
+            else if (u.st == "new") { H("Version ${u.version} is there", size = 22.sp); if (u.news.isNotEmpty()) Soft(u.news); Btn("Update", w, kind = "go") { Updates.load() } }
+            else { if (u.st == "newest") Soft("No newer version yet. This is the newest."); Btn("Look for updates", w) { Updates.look() } }
+        }
+    }
+    s.peers.firstOrNull { Link.isOn(it.fp) && newer(Updates.mine, Link.hub?.programs?.get(it.fp)?.first.orEmpty()) }?.let { Soft("${it.name} has version ${Link.hub?.programs?.get(it.fp)?.first}, older than this app. Look for updates there, too.") }
+    SwitchRow("Look once a day", "Asks GitHub when you open the app. Nothing is loaded by itself", Link.pref("look", false)) { Link.keep("look", it) }
 }
 
 // ---- adding a PC ----

@@ -24,7 +24,7 @@ private class Progress(val hub: Hub, val peer: String, val incoming: Boolean, va
 }
 
 /** Receiving a file, in its own thread, so a slow card never stops the line. */
-internal class Receiver(private val hub: Hub, private val peer: String, private val id: String, private val wish: String, private val size: Long, private val tell: (JsonObject) -> Unit) {
+internal class Receiver(private val hub: Hub, private val peer: String, private val id: String, private val wish: String, private val size: Long, private val app: Boolean, private val tell: (JsonObject) -> Unit) {
     private object Gone; private object Stop; private object Lost
     private val box = ArrayBlockingQueue<Any>(256)
     @Volatile private var lost = false
@@ -67,7 +67,7 @@ internal class Receiver(private val hub: Hub, private val peer: String, private 
             if (s.ins.count { it.peer == peer } >= MAX_OPEN) throw Trouble("busy")
             val p = s.peer(peer) ?: throw Trouble("cancelled")
             val name = Names.clean(wish)
-            val n = In(id, peer, name, size, shelf.begin(p, id, name), at = now())
+            val n = In(id, peer, name, size, (if (app && hub.cfg.renews) shelf.beginApp(p, id) else null) ?: shelf.begin(p, id, name), at = now())
             hub.change { it.without(n).copy(ins = it.without(n).ins + n) }
             rec = n
             part = shelf.open(n.part) ?: throw Trouble("folder")

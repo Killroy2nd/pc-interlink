@@ -24,7 +24,8 @@ class Timing(
 
 class Config(val dir: File, val shelf: Shelf, val name: String, val kind: String = "phone", val port: Int = 47110, val timing: Timing = Timing(),
              /** a clock that also runs while the phone sleeps */ val clock: () -> Long = { System.nanoTime() / 1_000_000 },
-             /** a phone has several networks; calls must leave through the one at home */ val socket: () -> Socket = ::Socket)
+             /** a phone has several networks; calls must leave through the one at home */ val socket: () -> Socket = ::Socket,
+             /** this app's version, and whether it can take a newer one from a PC */ val version: String = "", val renews: Boolean = false)
 
 /** Everything together: who may call, who is called, which line counts. The screens use only this. */
 class Hub(val cfg: Config, val me: Identity, private val onEvent: (JsonObject) -> Unit) {
@@ -84,10 +85,12 @@ class Hub(val cfg: Config, val me: Identity, private val onEvent: (JsonObject) -
     fun hello(): JsonObject = state.let { msg("hello", "v" to SPEAKS, "name" to it.name, "kind" to it.kind, "pic" to it.pic, "port" to port) }
 
     /** The hello for a device we know. */
-    internal fun helloFor(p: String) = JsonObject(hello() + listOfNotNull(state.peer(p)?.takeIf { it.keepAt > 0 }?.let { "keep" to keepWords(it) }))
+    internal fun helloFor(p: String) = JsonObject(hello() + listOfNotNull(state.peer(p)?.takeIf { it.keepAt > 0 }?.let { "keep" to keepWords(it) },
+        cfg.version.takeIf { it.isNotEmpty() }?.let { "app" to JsonObject(mapOf("version" to json(it), "own" to json(cfg.renews))) }))
     internal val wishes = ConcurrentHashMap<String, Boolean>()
     internal val wishTexts = ConcurrentHashMap<String, Boolean>()
     /** the version both sides of a line speak */ internal val versions = ConcurrentHashMap<String, Long>()
+    /** the version of a PC's program, and of the phone app it can hand on ("": none) */ val programs = ConcurrentHashMap<String, Pair<String, String>>()
     internal val allowed = ConcurrentHashMap<String, Set<String>>()
     /** Somebody looks at the screen: a dead line should show soon. */
     @Volatile var attentive = false
@@ -182,7 +185,7 @@ class Hub(val cfg: Config, val me: Identity, private val onEvent: (JsonObject) -
     }
     /** Only one pairing at a time: the person can only compare one set of words. */
     internal fun askPerson(): SynchronousQueue<Boolean>? = synchronized(strangers) { if (asked != null) null else SynchronousQueue<Boolean>().also { asked = it } }
-    fun answer(yes: Boolean) = asked?.offer(yes, 200, TimeUnit.MILLISECONDS) ?: false
+    fun answer(yes: Boolean) = asked?.offer(yes, 2000, TimeUnit.MILLISECONDS) ?: false
     internal fun addPeer(p: Peer) {
         change { s -> s.copy(peers = s.peers.filterNot { it.fp == p.fp } + p.copy(folder = s.peer(p.fp)?.folder)) }
         rt(p.fp).why = null

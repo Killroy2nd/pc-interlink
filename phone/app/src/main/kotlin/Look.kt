@@ -158,7 +158,8 @@ private val round = RoundedCornerShape(12.dp)
 @Composable fun Segment(all: List<Pair<String, String>>, now: String, pick: (String) -> Unit) {
     val c = C
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(c.surface).padding(4.dp)) { all.forEach { (k, l) ->
-        Box(Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(10.dp)).background(if (k == now) c.ink else Color.Transparent).clickable(role = Role.Tab) { pick(k) }.semantics { selected = k == now }.padding(6.dp), Alignment.Center) { T(l, color = if (k == now) c.bg else c.soft, bold = true, center = true, lines = 1) } } }
+        Box(Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(10.dp)).background(if (k == now) c.ink else Color.Transparent).clickable(role = Role.Tab) { pick(k) }.semantics { selected = k == now }.padding(5.dp, 6.dp), Alignment.Center) { BasicText(l, style = TextStyle(if (k == now) c.bg else c.soft, fontWeight = FontWeight.SemiBold, fontFamily = body, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(6.5.sp, 16.sp, .5.sp)) /* the whole word, also with Android's largest text */ } } }
 }
 @Composable fun Place(words: String, before: String = "") = Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon("files", 20.dp, C.mark); T(before + words.replace("/", " / "), bold = true, lines = 2) }
 @Composable fun Step(n: Int, strong: String, rest: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

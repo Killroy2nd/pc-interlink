@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +31,24 @@ class SmallTest {
     private val out = File(System.getProperty("pictures")!!).apply { mkdirs() }
     private fun settle() { repeat(3) { ShadowLooper.idleMainLooper(); r.mainClock.advanceTimeBy(600); ShadowLooper.idleMainLooper() } }
     private fun shot(n: String) { val v = r.activity.window.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b)); File(out, "$n.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+
+    /** The remote: two things beside each other that must not look like one. */
+    private fun remote(size: String) {
+        val p = io.github.killroy2nd.pcinterlink.Peer("f".repeat(64), "Workbench", "pc"); val s = io.github.killroy2nd.pcinterlink.State(name = "Pocket", peers = listOf(p))
+        fun v(vararg x: Pair<String, Any?>) = io.github.killroy2nd.pcinterlink.msg("x", *x)
+        Far.media[p.fp] = v("vol" to 60); Far.light[p.fp] = v("pct" to 70, "night" to "dim")
+        // the title and the row at the bottom take about as much as this
+        r.runOnUiThread { Link.keep("remote", "pad"); r.activity.setContent { CompositionLocalProvider(LocalColors provides Dark) { Column(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) { Spacer(Modifier.height(76.dp)); RemoteBody(s, p, Modifier.weight(1f), true, true, true, { }) { }; Spacer(Modifier.height(76.dp)) } } } }
+        for (i in 0..1) { if (i == 1) r.onNodeWithContentDescription("Brightness").performSemanticsAction(SemanticsActions.OnClick); settle(); shot("61-$size-$i")
+            val m = r.onNodeWithContentDescription("Mute").fetchSemanticsNode().boundsInRoot; val l = r.onNodeWithContentDescription("Volume of Workbench").fetchSemanticsNode().boundsInRoot; val b = r.onNodeWithContentDescription("Brightness").fetchSemanticsNode().boundsInRoot; val d = r.density.density
+            assertTrue("$b beside $l", (b.left >= l.right + 16 * d || b.top >= l.bottom + 8 * d) && b.right <= r.activity.resources.configuration.screenWidthDp * d && b.height >= 48 * d && m.width >= 48 * d && l.width > 110 * d)
+            val words = mutableListOf<TextLayoutResult>(); r.onNodeWithText("Brightness", useUnmergedTree = true).let { if (i == 0) it.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { g -> g(words) } }
+            for (w in listOf("Touchpad", "Keys", "Media", "Power")) r.onNodeWithText(w, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { g -> g(words) }
+            if (i == 0) r.onNodeWithContentDescription("Touchpad").fetchSemanticsNode().boundsInRoot.let { assertTrue("touchpad $it", it.height > 110 * d) }
+            assertTrue("the whole word", words.all { it.lineCount == 1 && !it.isLineEllipsized(0) })
+        }
+        r.onNodeWithContentDescription("Brightness of Workbench").assertExists(); r.onNodeWithText("Dim for the night").assertExists()
+    }
 
     private fun all(size: String) {
         assertEquals(360, r.activity.resources.configuration.screenWidthDp); var page by mutableStateOf("0")
@@ -63,4 +82,7 @@ class SmallTest {
     }
     @Test @With(qualifiers = "w360dp-h640dp-night-320dpi") fun small() = all("small")
     @Test @With(qualifiers = "w360dp-h640dp-night-320dpi", fontScale = 2f) fun large() = all("large")
+    @Test @With(qualifiers = "w360dp-h640dp-night-320dpi") fun smallRemote() = remote("small")
+    @Test @With(qualifiers = "w360dp-h640dp-night-320dpi", fontScale = 2f) fun largeRemote() = remote("large")
+    @Test @With(qualifiers = "w411dp-h891dp-night-420dpi") fun usualRemote() = remote("usual")
 }

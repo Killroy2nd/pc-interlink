@@ -101,9 +101,9 @@ object Link {
         io.execute {
             try {
                 val name = Settings.Global.getString(c.contentResolver, "device_name") ?: Build.MODEL
-                val h = Hub(Config(c.filesDir.resolve("line"), shelf, name, clock = SystemClock::elapsedRealtime, socket = { socket() }), identity()) { e -> main.post { heard(e) } }
+                val h = Hub(Config(c.filesDir.resolve("line"), shelf, name, clock = SystemClock::elapsedRealtime, socket = { socket() }, version = c.getString(R.string.version), renews = Updates.on), identity()) { e -> main.post { heard(e) } }
                 shelf.tidy(h.state.outs)
-                main.post { hub = h; h.attentive = screenOn; if (h.state.peers.any { it.line }) LineService.wanted(c) }
+                Updates.start(); main.post { hub = h; h.attentive = screenOn; if (h.state.peers.any { it.line }) LineService.wanted(c) }
             } catch (e: Exception) { android.util.Log.e("PCInterlink", "cannot start", e); main.post { broken = true } }
         }
     }
@@ -113,6 +113,7 @@ object Link {
     fun isOn(p: String): Boolean { beat; return hub?.isOn(p) == true }
     fun why(p: String): Lost? { beat; return hub?.why(p) }
     fun touch() { beat++ }
+    fun touched() { beat }
 
     /** Orders go one after the other, off the screen's thread: each one is written to the disk. */
     fun order(f: (Hub) -> Unit) { val h = hub ?: return; io.execute { try { f(h) } catch (e: Exception) { android.util.Log.w("PCInterlink", "order", e) }; main.post(::touch) } }
@@ -153,6 +154,10 @@ object Link {
 
     private fun file(e: JsonObject, p: String) {
         val id = e.text("id"); val mine = e.yes("in"); val f = e.text("name")
+        if (mine && (e.text("place") == Updates.file.path || hub?.state?.incoming(p, id)?.part?.startsWith("/") == true || id == renewing)) {
+            val st = e.text("state"); renewing = if (st == "moving") id else null
+            return Updates.heard(p, st, if (st == "moving") (e.count("at") ?: 0).toFloat() / maxOf(1, e.count("size") ?: 1) else null, e.text("place"), e.text("why"))
+        }
         when (e.text("state")) {
             "moving" -> { moving[id] = Moving(p, mine, e.count("at") ?: 0, e.count("size") ?: 0); LineService.it?.awake(); return }
             "done" -> if (mine) {
@@ -167,6 +172,9 @@ object Link {
         if (e.text("state") != "waiting") { moving.remove(id); if (!mine) hub?.let { h -> io.execute { shelf.tidy(h.state.outs) } } }
     }
 
+    /** the file that will be a newer copy of this app */ private var renewing: String? = null
+    fun told(title: String, text: String) { if (!screenOn) notify(4, "files", title, text, open()) }
+
     // ---- files ----
 
     fun send(p: String, what: List<android.net.Uri>, mayComeBack: Boolean, then: () -> Unit = {}) = aside {
@@ -175,7 +183,7 @@ object Link {
     }
     private fun view(ref: String): PendingIntent = PendingIntent.getActivity(app, ref.hashCode(), viewer(ref), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private fun viewer(ref: String): Intent { val u = android.net.Uri.parse(ref); return Intent(Intent.ACTION_VIEW).setDataAndType(u, app.contentResolver.getType(u) ?: "*/*").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-    fun open(ref: String) { try { app.startActivity(viewer(ref)) } catch (_: Exception) { say("No app on this phone opens this file") } }
+    fun open(ref: String) { if (ref.startsWith("/")) return; try { app.startActivity(viewer(ref)) } catch (_: Exception) { say("No app on this phone opens this file") } }
     fun show(where: String) {
         fun go(i: Intent) = try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (_: Exception) { false }
         val u = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$where")

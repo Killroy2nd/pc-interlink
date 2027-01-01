@@ -92,6 +92,7 @@ class AppTest {
         val events = java.util.concurrent.LinkedBlockingQueue<kotlinx.serialization.json.JsonObject>()
         val pc = Hub(io.github.killroy2nd.pcinterlink.Config(File(dir, "pc"), DiskShelf(down.toPath(), dir.toPath()), "Workbench", "pc", 0), testIdentity(File(dir, "pc.store"))) { events.add(it); seen.add(it.toString()) }
         fun code() = Code.parse(pc.openInvite().replace(Regex("&a=[^&]*"), "&a=127.0.0.1"))!!
+        until("the line of this test, not of an earlier one") { Link.hub?.cfg?.dir == r.activity.filesDir.resolve("line") }
         // ---- the words differ, then not
         join(code()); until("Same words on both?"); shot("02-words"); tap("No, start over");  until("You said the words differ"); shot("03-words-differ"); assertTrue(pc.state.peers.isEmpty())
         until("free again") { Link.pairing?.busy == false }
@@ -160,9 +161,9 @@ class AppTest {
         assertEquals("org.example.chat", disk("quiet")); tap("Messages"); scroll("Chat"); tap("Chat"); until("turned on again") { seen_().toSet() == setOf("Card one", "Chat two", "Chat three") }
         tap("Chat"); scroll("Notifications"); tap("Notifications"); until("all taken back") { seen_().isEmpty() }; post("org.example.post", 4, "Card four"); settle(); assertTrue(seen_().isEmpty()); tap("Notifications"); until("on") { "Card four" in seen_() }
         // all of them, whatever they are called
-        val all = switches(); println("SWITCHES $all"); assertEquals("a new switch: add what it promises to this test", setOf("Text messages", "Notifications", "Post", "Chat", "Tell me when a file arrives"), all.keys)
+        val all = switches(); println("SWITCHES $all"); assertEquals("a new switch: add what it promises to this test", setOf("Text messages", "Notifications", "Post", "Chat", "Tell me when a file arrives", "Look once a day"), all.keys); Updates.api = "http://127.0.0.1:9/" // never the real page
         tap("Messages"); tap("Text messages"); until("With names from my contacts"); val before_ = Link.pref("names", false); tap("With names from my contacts"); until("flipped") { Link.pref("names", false) != before_ }
-        for ((k, v) in all) if (k != "Text messages") { tap(if (k.startsWith("Tell")) "Settings" else "Messages"); scroll(k); tap(k); if (k == "Notifications") { assertEquals("$v", disk("notes").let { "${it != "true"}" }); tap(k) } }
+        for ((k, v) in all) if (k != "Text messages") { tap(if (k.startsWith("Tell") || k.startsWith("Look")) "Settings" else "Messages"); scroll(k); tap(k); if (k == "Notifications") { assertEquals("$v", disk("notes").let { "${it != "true"}" }); tap(k) } }
         tap("Settings"); scroll("Like the phone"); tap("Light"); tap("Connection".let { "Workbench" }.let { "Remote" }); until("Touchpad"); tap("Workbench"); until("Always"); for (k in listOf("For one hour", "Until I leave home", "For one hour", "Always")) { scroll(k); tap(k) }; until("the last choice, on both") { pc.state.peers[0].keep == "always" && Link.state().peers[0].keep == "always" }
         val now_ = switches(); val disk_ = listOf("texts", "names", "notes", "quiet", "tell", "theme").associateWith(::disk); println("DISK $disk_")
         restart(); until("line") { Link.isOn(it_) }; assertEquals(now_, switches()); assertEquals("always", Link.state().peers[0].keep)
@@ -209,7 +210,7 @@ class AppTest {
         is_("media_is", "players" to JsonArray(listOf(msg("x", "id" to "a", "app" to "Music", "state" to "playing", "title" to "Slow River", "artist" to "The Harbour Lights", "next" to true, "prev" to true), msg("x", "id" to "b", "app" to "Videos", "state" to "paused", "title" to "Holiday", "next" to false))), "vol" to 60); until("Slow River"); shot("24-media")
         events.clear(); press("Pause"); press("Next"); until("both heard") { told_("media").map { it.text("do") + it.text("id") } == listOf("togglea", "nexta") }
         r.onNodeWithContentDescription("Volume of Workbench").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(25f) }; until("volume") { told_("media").last().count("vol") == 25L }
-        assertTrue(told_("light").isEmpty()); press("Brightness"); until("asks for the brightness") { told_("light").size == 1 }; assertTrue(!sees("Dim for the night"))
+        assertTrue(told_("light").isEmpty()); r.onNodeWithContentDescription("Brightness").assertIsNotSelected(); press("Brightness"); r.onNodeWithContentDescription("Brightness").assertIsSelected(); until("asks for the brightness") { told_("light").size == 1 }; assertTrue(!sees("Dim for the night"))
         is_("light_is", "state" to "ready", "pct" to 70, "night" to "dim", "why" to ""); until("Dim for the night"); settle(600); shot("24-media-light"); tap("Dim for the night"); until("dim") { told_("light").last().text("do") == "dim" }
         r.onNodeWithContentDescription("Brightness of Workbench").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1f) }; until("never below 5") { told_("light").last().count("set") == 5L }
         is_("light_is", "state" to "ready", "pct" to 10, "night" to "back", "why" to ""); until("Back as before"); tap("Back as before"); until("back") { told_("light").last().text("do") == "back" }

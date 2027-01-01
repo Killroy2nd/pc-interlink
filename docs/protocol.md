@@ -78,7 +78,7 @@ The connection ends after pairing. The normal line is a new one. A known device 
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `hello` | `v`, `name`, `kind`, `pic`, `port`, `keep`, `want`, `may` | who I am and what I wish; `v`: the highest version I speak, see [Versions](#versions-and-older-programs); sent again whenever something in it changes. `kind`: `pc`, `phone`, `deck`. `pic`: the picture chosen for it. `keep`: as the message `keep`, or null. `want`: `{notes, texts}`, true if notifications or text messages are wanted. `may`: from a PC, `{control, power}`, what the other side is allowed; only for showing it |
+| `hello` | `v`, `name`, `kind`, `pic`, `port`, `keep`, `want`, `may`, `app` | who I am and what I wish; `v`: the highest version I speak, see [Versions](#versions-and-older-programs); sent again whenever something in it changes. `kind`: `pc`, `phone`, `deck`. `pic`: the picture chosen for it. `keep`: as the message `keep`, or null. `want`: `{notes, texts}`, true if notifications or text messages are wanted. `may`: from a PC, `{control, power}`, what the other side is allowed; only for showing it |
 | `welcome` | | this is the connection that counts |
 | `ping`, `pong` | `n` | the answer carries the same `n` |
 | `bye` | `why` | the last message. `off`: switched off by a person, do not call back; `not_paired`: do not call back, pair again; `replaced`; `bad` |
@@ -87,7 +87,7 @@ The connection ends after pairing. The normal line is a new one. A known device 
 
 | Message | Fields | From | Meaning |
 |---|---|---|---|
-| `offer` | `id`, `name`, `size` | sender | id: 32 small hex digits, the same over all attempts |
+| `offer` | `id`, `name`, `size`, `app` | sender | id: 32 small hex digits, the same over all attempts. `app`: true if it is a newer copy of the phone's own app, see [Newer versions](#newer-versions) |
 | `accept` | `id`, `from` | receiver | send from this position; more than 0 after a break |
 | `ack` | `id`, `at` | receiver | written up to here; sent when nothing more waits to be written, at the latest every 512 KiB |
 | `end` | `id`, `sha` | sender | SHA-256 of the whole file, hex |
@@ -101,6 +101,18 @@ The connection ends after pairing. The normal line is a new one. A known device 
 - If the file has changed meanwhile, the sender sends `cancel` and offers it under a new id.
 - The receiver alone decides name and folder. `name` is a wish; no folder in it is followed, nothing is overwritten (`name (2).ext`).
 - Recommended: watch how long an `ack` takes and keep only as much on the way as the line needs (here the aim is 12 ms).
+
+## Newer versions
+
+`app` in `hello` is, from a phone, `{version, own}`: its version, and whether it can renew itself (false in a copy from a store). From a PC it is `{version, phone}`: its own version, and that of the phone app it can hand on, or null. Versions are three numbers, `1.2.3`.
+
+| Message | Fields | From | Meaning |
+|---|---|---|---|
+| `app_get` | | phone | a person there pressed "Update": send the phone app you have. It comes as a file whose `offer` has `app` |
+| `app_state` | `version`, `state` | phone | what became of it. `ready`: checked, the person is asked; `older`, `other` (another app), `key` (signed with another key), `broken` |
+
+- The phone keeps such a file apart from all others and checks the app's id, that its version is higher, and that its signature is its own, before it asks Android. Android checks the signature again and asks the person. A phone that does not know `app` stores it like any file.
+- There is no message by which a phone could make a PC renew itself.
 
 ## Small messages
 

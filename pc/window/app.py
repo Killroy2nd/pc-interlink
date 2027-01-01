@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The window of PC Interlink. Shows what the background program knows and passes on what the user wants."""
-import json, os, re, sys, time, uuid
+import json, os, re, sys, threading, time, uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import look, qr
 from give import Give
 from client import Client
 from look import APP, Code, Icon, Picture, Rope, Switch
 from suite import Status
+import release
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 PAGES = ('home', 'files', 'messages', 'remote', 'connection', 'settings')
@@ -85,6 +86,7 @@ class Window(Gtk.ApplicationWindow):
         self.moving, self.bars, self.ropes, self.sig, self.code, self.ringing, self.names = {}, {}, {}, None, None, False, {}
         self.hover, self.late = None, False  # while something is dragged over the window: the zones, and whether the page has to be drawn afterwards
         self.inbox, self.talk, self.talks, self.drafts, self.going, self.end_at = 'texts', None, {}, {}, [], None  # text messages: only in here, never in a file
+        self.up, self.gave = {'st': '', 'words': '', 'part': None, 'stop': False}, {}  # a newer version of this program; phone apps handed on
         self.gift = None; self.status = Status(); GLib.timeout_add(1000, self._second)
         self.over = css(Gtk.Overlay(), 'pcc'); self.base = Gtk.Overlay(); self.over.set_child(self.base); self.set_child(self.over)
         self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, hexpand=True, vexpand=True)
@@ -99,6 +101,7 @@ class Window(Gtk.ApplicationWindow):
     def on_state(self, s):
         old, self.s = self.s, s
         self._texts_changed(old, s)
+        if s and not old: release.is_up(); self._find_app()
         if s:
             ids = {x['id'] for x in s['outs'] + s['ins']}
             self.moving = {k: v for k, v in self.moving.items() if k in ids}
@@ -140,6 +143,7 @@ class Window(Gtk.ApplicationWindow):
         if self.c.closed: return False
         if self.s and self.s['remote']['power']: self.c.refresh()
         if self.hover is not None and not self.files_in.get_current_drop(): self._gone()  # should never happen
+        if self.prefs['look'] and time.time() - self.prefs['looked'] > 86400 and self.s: self.look_up(False)
         self.status.tick(self.s, self.moving); return True
     def desktop(self, title, body):
         if self.is_active(): return
@@ -160,7 +164,7 @@ class Window(Gtk.ApplicationWindow):
         if self.hover is not None: self.late = True; return  # nothing moves under the hand of somebody who is about to let go
         s = self.s and {k: v for k, v in self.s.items() if k != 'log' or self.page == 'connection'}
         if s: s['remote'] = {**s['remote'], 'light': (self.light() or {}) | {'pct': None}}  # the slider is moved in place, not built again
-        sig = json.dumps([s, self.page, self.filter, self.pick, self.edit, self.sheet, self.pairing, sorted(self.moving), self.ringing, self.prefs, self.code, int(time.time() / 60), self.inbox, self.talk, self.going, {' '.join(k): v for k, v in self.talks.items()}], default=str)
+        sig = json.dumps([s, self.page, self.filter, self.pick, self.edit, self.sheet, self.pairing, sorted(self.moving), self.ringing, self.prefs, self.code, int(time.time() / 60), self.inbox, self.talk, self.going, {k: v if k != 'part' else None for k, v in self.up.items()} if self.up['st'] != 'loading' or self.page == 'settings' else 0, int((self.up['part'] or 0) * 50), {' '.join(k): v for k, v in self.talks.items()}], default=str)
         if sig == self.sig and not force: return
         self.sig = sig; self.bars = {}
         for r in self.ropes.values():
@@ -269,6 +273,74 @@ class Window(Gtk.ApplicationWindow):
             self.markup(k); k = k.get_next_sibling()
         return w
 
+    # ---- newer versions: of this program, and of the app on a phone ----
+
+    def _find_app(self):
+        """Tells the background program which phone app it can hand on. Looked at again with every start and after an update."""
+        def go():
+            a = release.phone_app(HERE, APP['id']); GLib.idle_add(lambda: self.c.do('phone_app', path=a[0] if a else '', version=a[1] if a else '') and False)
+        threading.Thread(target=go, daemon=True).start()
+    def _up(self, **k): self.up = {**self.up, **k}; self.draw(); return False
+    def look_up(self, asked=True):
+        """Asks GitHub for the newest version. Only after a press, or once a day if that was switched on."""
+        if self.up['st'] in ('looking', 'loading', 'waiting'): return
+        self._up(st='looking', words=''); self.pref('looked', int(time.time()))
+        def go():
+            try: n = release.look(APP['version']); k = dict(st='new', **n) if n else dict(st='newest')
+            except release.No as e: k = dict(st='no' if asked else '', words=str(e))
+            GLib.idle_add(lambda: self._up(**k))
+        threading.Thread(target=go, daemon=True).start()
+    def load_up(self):
+        v = self.up['version']; last = [0]; self._up(st='loading', words='Loading', part=0., stop=False)
+        def say(words, part):
+            if part is None or time.monotonic() - last[0] > .2: last[0] = time.monotonic(); GLib.idle_add(lambda: self._up(words=words, part=part))
+        def go():
+            try: release.load(v, APP['version'], say, lambda: self.up['stop']); GLib.idle_add(self._swap_up)
+            except release.No as e: m = str(e); GLib.idle_add(lambda: self._up(st='no', words=m))
+            except Exception as e: print('update:', repr(e)); GLib.idle_add(lambda: self._up(st='no', words='That did not work. The version in use stays.'))
+        threading.Thread(target=go, daemon=True).start()
+    def _swap_up(self):
+        if self.moving or self.pairing: self._up(st='waiting', words='Ready. It goes on when the files that are moving are through.'); GLib.timeout_add(500, self._swap_up); return False
+        try: release.swap()
+        except (release.No, OSError) as e: return self._up(st='no', words=str(e) if isinstance(e, release.No) else 'That did not work. The version in use stays.')
+        self.close(); return False
+    def up_card(self):
+        """This program: which version, and is there a newer one?"""
+        u = self.up; st = u['st']; no = release.why_not(); go = None; more = []
+        if st == 'looking': go = text('Asking GitHub …', 'soft')
+        elif st in ('loading', 'waiting'):
+            b = Gtk.ProgressBar(valign=Gtk.Align.CENTER); b.set_fraction(u['part']) if u['part'] is not None else b.pulse()
+            more = [text(u['words'] + (' …' if st == 'loading' else ''), 'b'), b, start(self.button('Stop', 'up-stop', lambda: self._up(stop=True), c='line')) if st == 'loading' else None]
+        elif st == 'new':
+            more = [text(f'Version {u["version"]} is there', 'cond h2'), text(u['news'], 'small') if u['news'] else None, text(no, 'soft small') if no else start(self.button('Update', 'up-go', self.load_up, c='go')), None if no else text('The window closes for a moment and comes back. Your devices and settings stay.', 'soft small')]
+        else: go = self.button('Look for updates', 'up-look', self.look_up, c='line')
+        said = {'newest': 'No newer version yet. This is the newest.', 'no': u['words']}.get(st)
+        return col(box(middle(text(f'{APP["name"]} {APP["version"]}', 'b', x=True)), middle(go) if go else None), text(said, 'bad' if st == 'no' else 'soft') if said else None, *more,
+                   self.switch(self.prefs['look'], 'up-daily', lambda on: self.pref('look', on), 'Look once a day', 'Asks GitHub while this window is open. Nothing is loaded by itself'), c='card', gap=10)
+    def app_state(self, p):
+        """None, or (newer?, headline, words, can be sent) about the app on this phone."""
+        mine, x = self.s['phone_app'], p.get('app')
+        if p['kind'] != 'phone' or p['state'] != 'on' or not p.get('v'): return None
+        has = x['version'] if x else '0.1.2'; n = p['name']; say = (p.get('app_state') or {}).get('state') if (p.get('app_state') or {}).get('version') in (mine, '') else None; knows = bool(x and x['own'])
+        if release.newer(has, APP['version']): return False, f'{n} has version {has}', f'That is newer than this PC’s {APP["version"]}. Look for updates here.', False
+        if not release.newer(mine, has): return False, f'{n} has version {has}' if x else f'{n} has an older version', 'No newer app for it on this PC.', False
+        if any(o['peer'] == p['fp'] and o.get('app') and not o['problem'] for o in self.s['outs']): return True, f'New app for {n}', 'On its way …', False
+        why = {'ready': f'Version {mine} is on {n}. Say yes there, Android asks you.', 'refused': f'It was not installed on {n}. You can do it there, in its settings.',
+               'key': f'Version {mine} carries another signature than the app on {n}, so Android cannot put it over the old one. Once only: remove the app there, add the phone here again, and take the new app from there. Files it has received stay.',
+               'broken': 'The file arrived damaged.', 'older': f'{n} says that it has a newer one.', 'other': f'{n} says that this is another app.'}.get(say)
+        if why: return True, f'New app for {n}', why, say in ('broken',)
+        if self.gave.get(p['fp']) == mine and not knows: return True, f'New app for {n}', f'PC-Interlink-{mine}.apk is on {n}, in the folder for files from this PC. Open it there; Android asks you.', False
+        return True, f'New app for {n}', f'Version {mine}, it has {"an older one" if not x else has}. ' + ('Android asks on the phone before it is installed.' if knows else 'It goes there as a file, which you open on the phone.'), True
+    def send_app(self, p): self.gave[p['fp']] = self.s['phone_app']; self.c.do('app_send', peer=p['fp'])
+    def app_cards(self, home=False):
+        o = []
+        for p in self.peers():
+            a = self.app_state(p)
+            if not a or home and (not a[0] or self.gave.get('later' + p['fp']) == self.s['phone_app']): continue
+            acts = box(self.button('Send it', 'app-send-' + p['fp'][:8], lambda p=p: self.send_app(p), c='go') if a[3] else None, self.button('Later', 'app-later-' + p['fp'][:8], lambda p=p: (self.gave.__setitem__('later' + p['fp'], self.s['phone_app']), self.draw(True)), c='line') if home else None, gap=10)
+            o.append(col(text(a[1], 'b'), text(a[2], 'soft small', width=42), start(acts) if a[3] or home else None, c='card', gap=8))
+        return o
+
     # ---- pages ----
 
     def no_device(self):
@@ -287,7 +359,7 @@ class Window(Gtk.ApplicationWindow):
         new = list_(*[self._pad(box(type_icon(f['name']), middle(col(text(f['name'], 'b', cut=True), self.place(os.path.dirname(f['place']), True), gap=2, x=True)), middle(self.button('Open', f'open-{i}', lambda f=f: self.open_file(f['place'])))), 10) for i, f in enumerate(past)]) if past else text('Nothing yet.', 'soft')
         ring = self.button('Stop ringing' if self.ringing else f'Ring {p["name"]}', 'ring', self.ring, icon='ring', x=True, cut=True, c='line'); clip = self.button('Send copied text', 'clip', self.clip, icon='clip', x=True, cut=True, c='line')
         ring.set_sensitive(on); clip.set_sensitive(on)
-        right = col(text('My devices', 'cond h2'), devs, text('Just arrived', 'cond h2'), new, box(y=True), box(ring, clip, gap=10, even=True)); right.set_size_request(360, -1)
+        right = col(*self.app_cards(True), text('My devices', 'cond h2'), devs, text('Just arrived', 'cond h2'), new, box(y=True), box(ring, clip, gap=10, even=True)); right.set_size_request(360, -1)
         return col(top, box(self.drop(p), right, gap=22, y=True), gap=18)
     def _pad(self, w, n): w.set_margin_top(n); w.set_margin_bottom(n); w.set_hexpand(True); return box(w, gap=0)
 
@@ -614,7 +686,8 @@ class Window(Gtk.ApplicationWindow):
         d = col(t(f'Stay connected to {p["name"]}'), self.keep_cards(p)) if p else None
         g = text(f'{APP["name"]} {APP["version"]}. Free, and open to everyone (GPL 3.0 or later). No account, no adverts. Your data only travels between your own devices.', 'soft small')
         h = self.button('First steps', 'first-steps', lambda: self.set(sheet=('steps', None)), c='line')
-        l, r = col(a, b, e, gap=18), col(c, f, d, h, g, gap=18); self._top(l); self._top(r)
+        up = col(t('Updates'), self.up_card(), *self.app_cards())
+        l, r = col(a, b, e, gap=18), col(up, c, f, d, h, g, gap=18); self._top(l); self._top(r)
         return col(text('Settings', 'cond h1'), box(l, r, gap=22, even=True), gap=18)
     def pref(self, k, v):
         self.prefs[k] = v
@@ -779,9 +852,11 @@ class App(Adw.Application):
         super().__init__(application_id=APP['id'], flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.socket = socket or os.path.join(os.environ.get('XDG_RUNTIME_DIR') or HOME + '/.cache', APP['id'] + '.sock')
         self.program, self.extra, self.win = program, extra, None
+        self.add_main_option('update-failed', 0, GLib.OptionFlags.HIDDEN, GLib.OptionArg.NONE, '', None)
         self.add_main_option('open', 0, 0, GLib.OptionArg.STRING, 'Show this page: ' + ', '.join(PAGES), 'PAGE')
     def do_command_line(self, line):
         v = line.get_options_dict().lookup_value('open', None); self.do_activate()
+        if line.get_options_dict().contains('update-failed'): self.win._up(st='no', words='The new version did not come up on this PC. The old one is back.')
         if v: self.show_page(v.get_string())
         return 0
     def show_page(self, page):
@@ -790,7 +865,7 @@ class App(Adw.Application):
         self.win.present()
     def do_activate(self):
         if self.win: return self.win.present()
-        f = os.path.join(os.environ.get('XDG_CONFIG_HOME') or HOME + '/.config', APP['id'], 'window.json'); prefs = {'theme': 'dark', 'tell': True, 'stay': False}
+        f = os.path.join(os.environ.get('XDG_CONFIG_HOME') or HOME + '/.config', APP['id'], 'window.json'); prefs = {'theme': 'dark', 'tell': True, 'stay': False, 'look': False, 'looked': 0}
         try: prefs |= {k: v for k, v in json.load(open(f)).items() if k in prefs and type(v) is type(prefs[k])}
         except (OSError, ValueError, AttributeError): pass
         if prefs['theme'] not in look.THEMES: prefs['theme'] = 'dark'

@@ -168,6 +168,12 @@ async fn order(hub: &Arc<Hub>, v: &Value) -> Value {
             Ok(o) => json!({"id": o.id}),
             Err(e) => error(e.to_string()),
         },
+        // the phone's app: where the window found it, and hand it on
+        ("phone_app", _) => json!(hub.have_app(text("path").as_ref(), v)),
+        ("app_send", Some(p)) => match hub.send_app(p) {
+            Ok(id) => json!({"id": id}),
+            Err(e) => error(e),
+        },
         ("cancel", _) => json!(hub.cancel(text("id"))),
         ("retry", _) => json!(hub.retry(text("id"))),
         ("line", Some(p)) => {

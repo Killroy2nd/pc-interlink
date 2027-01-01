@@ -28,6 +28,8 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -97,15 +99,21 @@ private val POWER = linkedMapOf("lock" to Power("Lock", "lock", "", ""), "sleep"
     "restart" to Power("Restart", "again", "restarts", "Open programs are closed. What is not saved is lost."), "off" to Power("Turn off", "power", "turns off", "Open programs are closed. What is not saved is lost."))
 private val round = RoundedCornerShape(12.dp)
 
-@Composable fun RemotePage(s: State, p: Peer, m: Modifier, pick: (String) -> Unit, reconnect: @Composable () -> Unit) {
-    val n = p.name; val on = Link.isOn(p.fp); val tab = Link.prefs.getString("remote", "pad")!!; val may = Link.hub?.may(p.fp, "control") == true; val mayPower = Link.hub?.may(p.fp, "power") == true
+@Composable fun RemotePage(s: State, p: Peer, m: Modifier, pick: (String) -> Unit, reconnect: @Composable () -> Unit) =
+    RemoteBody(s, p, m, Link.isOn(p.fp), Link.hub?.may(p.fp, "control") == true, Link.hub?.may(p.fp, "power") == true, pick, reconnect)
+
+@Composable internal fun RemoteBody(s: State, p: Peer, m: Modifier, on: Boolean, may: Boolean, mayPower: Boolean, pick: (String) -> Unit, reconnect: @Composable () -> Unit) {
+    val n = p.name; Link.touched(); val tab = Link.prefs.getString("remote", "pad")!!
+    var sun by rememberSaveable { mutableStateOf(false) }
     var ask by remember(p.fp) { mutableStateOf<String?>(null) }; val count = Far.count?.takeIf { it.peer == p.fp }
     Box(m.fillMaxWidth()) {
         Column(Modifier.fillMaxSize().imePadding().padding(16.dp, 4.dp, 16.dp, 14.dp), Arrangement.spacedBy(14.dp)) {
             if (s.peers.size > 1) Segment(s.peers.take(4).map { it.fp to it.name }, p.fp, pick)
             if (!on) { Card { H("The remote needs a connection", size = 24.sp); Soft("$n cannot hear you right now.") }; reconnect(); return@Column }
             Segment(listOf("pad" to "Touchpad", "keys" to "Keys", "media" to "Media", "power" to "Power"), tab) { Link.keep("remote", it) }
-            if (may) Loud(p)
+            if (may) Loud(p, sun) { sun = !sun }
+            // where there is no room for both, the brightness takes the page until its button is pressed again
+            if (may && sun) { if (LocalConfiguration.current.screenHeightDp >= 700 && LocalDensity.current.fontScale < 1.3f) Light(p) else { Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Light(p) }; return@Column } }
             if (tab == "power") {
                 if (!mayPower) Off("Not allowed yet", "On $n, open ${Link.app.getString(R.string.app_name)}, then Remote, and turn on “${s.name} may turn this PC off”.")
                 else if (count != null) Counting(n, count) { Far.say(p.fp, "power_undo") }
@@ -171,37 +179,47 @@ private val round = RoundedCornerShape(12.dp)
     }
 }
 
-/** On top of every page of the remote, at once: how loud the PC is, silent or not, and the sun for its brightness. Grey until the PC has answered. */
-@Composable private fun Loud(p: Peer) {
-    val here = LocalContext.current as ComponentActivity; var sun by rememberSaveable { mutableStateOf(false) }
+/** One thing that goes from 0 to 100, always built the same: the word, the number, a sign, the slider. */
+@Composable private fun Level(word: String, number: String, m: Modifier = Modifier, sign: @Composable () -> Unit, slider: @Composable RowScope.() -> Unit) =
+    Column(m.clip(RoundedCornerShape(16.dp)).background(C.surface).padding(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, bottom = 2.dp), Arrangement.SpaceBetween) { T(word, size = 14.sp, bold = true); T(number, size = 14.sp, bold = true) }
+        Row(verticalAlignment = Alignment.CenterVertically) { sign(); slider() }
+    }
+
+/** On top of every page of the remote, at once: how loud the PC is, and apart from it a button for its brightness. Grey until the PC has answered. */
+@Composable private fun Loud(p: Peer, sun: Boolean, flip: () -> Unit) {
+    val here = LocalContext.current as ComponentActivity
     LaunchedEffect(p.fp) { here.repeatOnLifecycle(Lifecycle.State.STARTED) { try { while (true) { Far.say(p.fp, "media_look", "on" to true); delay(20_000) } } finally { Far.say(p.fp, "media_look", "on" to false) } } }
-    val v = Far.media[p.fp]; val vol = Far.vol(p.fp)
-    DisposableEffect(p.fp, vol != null) { Far.keys = p.fp.takeIf { vol != null }; onDispose { Far.keys = null } }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.surface).padding(4.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (v != null && vol == null) T("No program on ${p.name} lets its volume be set", Modifier.weight(1f).padding(12.dp, 14.dp))
-            else { val ready = vol != null
-                Box(Modifier.size(52.dp).clip(round).clickable(ready, role = Role.Button) { Far.mute(p.fp) }.semantics { contentDescription = if (vol == 0) "Sound on" else "Mute" }, Alignment.Center) { Icon(if (vol == 0) "mute" else "vol", color = if (vol == 0) C.bad else if (ready) C.ink else C.slack) }
-                Box(Modifier.weight(1f).alpha(if (ready) 1f else .4f)) { if (ready) Slider("Volume of ${p.name}", vol, Modifier.fillMaxWidth()) { Far.setVol(p.fp, it) } else Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp).semantics { contentDescription = "Volume of ${p.name}, not known yet" }, Alignment.Center) { Box(Modifier.fillMaxWidth().height(9.dp).background(C.slack, RoundedCornerShape(5.dp))) } }
-                T(vol?.toString() ?: "…", Modifier.widthIn(min = 34.dp), bold = true, center = true) }
-            Box(Modifier.size(52.dp).clip(round).background(if (sun) C.raised else Color.Transparent).clickable(role = Role.Button) { sun = !sun }.semantics { contentDescription = "Brightness" }, Alignment.Center) { Icon("sun", color = if (sun) C.mark else C.ink) }
-        }
-        if (vol != null) T("This phone’s volume keys set it too, while you are here.", Modifier.padding(horizontal = 6.dp), 13.sp, C.soft)
-        if (sun) Light(p)
+    val v = Far.media[p.fp]; val vol = Far.vol(p.fp); val ready = vol != null
+    DisposableEffect(p.fp, ready) { Far.keys = p.fp.takeIf { ready }; onDispose { Far.keys = null } }
+    val volume: @Composable (Modifier) -> Unit = { m ->
+        if (v != null && vol == null) Column(m.clip(RoundedCornerShape(16.dp)).background(C.surface).padding(12.dp, 8.dp)) { T("Volume", size = 14.sp, bold = true); Soft("No program on ${p.name} lets its volume be set") }
+        else Level("Volume", vol?.toString() ?: "…", m, {
+            Box(Modifier.size(52.dp).clip(round).background(if (vol == 0) C.badBg else C.raised).clickable(ready, role = Role.Button) { Far.mute(p.fp) }.semantics { contentDescription = if (vol == 0) "Sound on" else "Mute" }, Alignment.Center) { Icon(if (vol == 0) "mute" else "vol", color = if (vol == 0) C.bad else if (ready) C.ink else C.slack) }
+        }) { if (vol != null) Slider("Volume of ${p.name}", vol, Modifier.weight(1f)) { Far.setVol(p.fp, it) } else Box(Modifier.weight(1f).alpha(.4f).height(48.dp).padding(horizontal = 12.dp).semantics { contentDescription = "Volume of ${p.name}, not known yet" }, Alignment.Center) { Box(Modifier.fillMaxWidth().height(9.dp).background(C.slack, RoundedCornerShape(5.dp))) } }
+    }
+    val back = if (sun) C.rope else C.raised; val fg = if (sun) C.onRope else C.ink; val press = Modifier.clickable(role = Role.Button, onClick = flip).semantics { contentDescription = "Brightness"; selected = sun }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // a button of its own, never a part of the volume: beside it with a gap, with large text below it
+        if (LocalDensity.current.fontScale < 1.3f) Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
+            volume(Modifier.weight(1f).fillMaxHeight())
+            Column(Modifier.width(88.dp).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(back).then(press).padding(4.dp, 8.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) { Icon("sun", 28.dp, fg); T("Brightness", size = 14.sp, color = fg, bold = true, lines = 1) }
+        } else { volume(Modifier.fillMaxWidth()); Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(round).background(back).then(press).padding(16.dp, 6.dp), Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) { Icon("sun", color = fg); T("Brightness", color = fg, bold = true) } }
+        if (ready && !sun && LocalDensity.current.fontScale < 1.3f) T("This phone’s volume keys set it too, while you are here.", Modifier.padding(horizontal = 6.dp), 13.sp, C.soft)
     }
 }
 /** How bright the screen of the PC is. */
 @Composable private fun Light(p: Peer) {
     LaunchedEffect(p.fp) { Far.say(p.fp, "light"); while (true) { delay(300_000); Far.say(p.fp, "light") } }
     val l = Far.light[p.fp] ?: return Card { T("Brightness", bold = true); Soft("Asking ${p.name} …") }; val pct = l.count("pct")?.toInt()
-    Card {
-        if (pct == null) { T("Brightness", bold = true); Soft(when (l.text("why")) {
-            "no_tool" -> "For an outside monitor ${p.name} needs the small program ddcutil, which is not installed there."
-            "no_access" -> "ddcutil is on ${p.name}, but it may not reach the monitor."
-            "failed" -> "The screen of ${p.name} did not take it. Maybe it is asleep."
-            else -> "No screen on ${p.name} lets its brightness be set from a program."
-        }); return@Card }
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon("sun"); Slider("Brightness of ${p.name}", pct, Modifier.weight(1f), 5, 2500) { Far.say(p.fp, "light", "set" to it) } }
+    if (pct == null) return Card { T("Brightness", bold = true); Soft(when (l.text("why")) {
+        "no_tool" -> "For an outside monitor ${p.name} needs the small program ddcutil, which is not installed there."
+        "no_access" -> "ddcutil is on ${p.name}, but it may not reach the monitor."
+        "failed" -> "The screen of ${p.name} did not take it. Maybe it is asleep."
+        else -> "No screen on ${p.name} lets its brightness be set from a program."
+    }) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Level("Brightness", "$pct", Modifier.fillMaxWidth(), { Box(Modifier.size(52.dp), Alignment.Center) { Icon("sun") } }) { Slider("Brightness of ${p.name}", pct, Modifier.weight(1f), 5, 2500) { Far.say(p.fp, "light", "set" to it) } }
         when (l.text("night")) { "dim" -> Btn("Dim for the night", Modifier.fillMaxWidth(), "moon", high = 64.dp) { Far.say(p.fp, "light", "do" to "dim") }; "back" -> Btn("Back as before", Modifier.fillMaxWidth(), "sun", high = 64.dp) { Far.say(p.fp, "light", "do" to "back") } }
     }
 }
@@ -263,7 +281,7 @@ private const val TAP = 220L
                 else if (tap) when (most) { 1 -> { button(true); held = true }; 2 -> Far.say(p, "click", "b" to "right"); else -> Far.say(p, "click", "b" to "middle") }
             }
         } }) {
-        T("Slide to move\nTap to click\nTwo fingers to scroll", Modifier.align(Alignment.Center).padding(end = 52.dp), color = c.soft, center = true)
+        if (LocalDensity.current.fontScale < 1.3f) T("Slide to move\nTap to click\nTwo fingers to scroll", Modifier.align(Alignment.Center).padding(end = 52.dp), color = c.soft, center = true)
         Box(Modifier.align(Alignment.CenterEnd).width(56.dp).fillMaxHeight(), Alignment.Center) { Canvas(Modifier.fillMaxSize()) { drawLine(c.line, Offset.Zero, Offset(0f, size.height), 1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))) }; Icon("scroll", color = c.soft) }
     }
 }

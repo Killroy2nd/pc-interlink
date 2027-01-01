@@ -164,7 +164,7 @@ internal class Session(private val hub: Hub, private val peer: String, private v
                 if (!isId(id) || size == null || v["name"] == null) throw Ended(Lost.Bad)
                 incoming.values.removeIf { it.over }
                 if (incoming.size >= 4) { tell(msg("fail", "id" to id, "why" to "busy")); return }
-                incoming[id] = Receiver(hub, peer, id, v.text("name"), size, ::tell).also { r -> hub.thread("receive", r::run) }
+                incoming[id] = Receiver(hub, peer, id, v.text("name"), size, v.yes("app"), ::tell).also { r -> hub.thread("receive", r::run) }
             }
             "end" -> incoming.remove(id)?.end(v.text("sha"))
             "cancel" -> if (isId(id)) incoming.remove(id)?.gone() ?: hub.forgetPart(peer, id)

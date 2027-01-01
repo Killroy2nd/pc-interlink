@@ -34,6 +34,14 @@ fun Hub.setMe(name: String, pic: String = "") {
     state.peers.forEach { say(it.fp, helloFor(it.fp)) }
 }
 
+/** "1.2.3", or nothing. */
+fun versionOf(s: String?) = s?.takeIf { Regex("\\d{1,3}\\.\\d{1,2}\\.\\d{1,2}").matches(it) } ?: ""
+/** Is a newer than b? Nothing is never newer. */
+fun newer(a: String, b: String): Boolean {
+    fun n(s: String): Int = s.split('.').fold(0) { x, y -> x * 1000 + y.toInt() }
+    return versionOf(a).isNotEmpty() && versionOf(b).isNotEmpty() && n(a) > n(b)
+}
+
 /** The highest version of the protocol this program speaks. */
 const val SPEAKS = 1L
 /** Both sides use the highest version that both know. Somebody newer is welcome: the newer one keeps to
@@ -54,6 +62,7 @@ internal fun Hub.introduced(p: String, hello: JsonObject) {
     if (o.rename != null) say(p, msg("rename", "name" to o.rename, "pic" to o.pic))
     (hello["keep"] as? JsonObject)?.let { takeKeep(p, it) }
     (hello["want"] as? JsonObject)?.let { w -> wishes[p] = w.yes("notes"); wishTexts[p] = w.yes("texts"); event("want", "peer" to p, "notes" to w.yes("notes")) }
+    programs[p] = (hello["app"] as? JsonObject).let { versionOf(it?.text("version")) to versionOf(it?.text("phone")) }
     allowed[p] = (hello["may"] as? JsonObject)?.let { m -> setOf("control", "power").filterTo(HashSet()) { m.yes(it) } }.orEmpty()
     event("peer", "peer" to p, "v" to version(p))
 }

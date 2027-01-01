@@ -3,7 +3,7 @@
 Phone and PC, joined: files, notifications and a remote between an Android phone and a Linux PC, over your own Wi-Fi.
 No account, no server, no advertising, no counting.
 
-**State: an early version. With a real phone, only linking it to one PC, connecting, and sending a picture to the PC have been tried so far.** What is here passes its tests, which run the real PC program, the real phone code and a pretend Android and desktop. There are no finished downloads yet; you build it yourself, and for the PC one script does that.
+**State: an early version. With a real phone, these have been tried so far: linking it to a PC, dragging a file from the PC to it, receiving files on both sides, the PC's volume, and installing a newer app over the older one.** What is here passes its tests, which run the real PC program, the real phone code and a pretend Android and desktop. Finished downloads are on the [releases page](https://github.com/Killroy2nd/pc-interlink/releases) as soon as there is a first one; you can also build it yourself, and for the PC one script does that.
 
 | | |
 |---|---|
@@ -27,6 +27,7 @@ To have more choice among the programs that link a phone and a PC, with files, c
 - **Notifications** of the phone on the PC, app by app, with an answer where the app offers one.
 - **Text messages (SMS)** read and answered on the PC. No picture messages, no new conversations and no groups.
 - **Remote:** touchpad, keyboard, play, pause and next, the PC's volume (also with the phone's volume keys) with mute, the brightness of the PC's screen (with one button to dim it for the night and back), and lock, sleep, restart or turn off the PC with five seconds to undo.
+- **Updates** for both apps, when you press the button for it.
 - Battery level, ring the other device, send copied text, your own names for your devices.
 
 Notifications, text messages, remote and power are off until you switch them on.
@@ -95,17 +96,20 @@ If your PC has a firewall, it must let in TCP port 47110 from your home network,
 | Reading notifications | showing them on the PC | only if you switch it on, in Android's settings |
 
 | Reading and sending SMS | showing and answering them on the PC | only when you switch text messages on |
+| Installing apps | only for newer versions of this app itself; not in a copy from a store | Android asks when you first update |
 | Contacts | names instead of numbers beside the texts | only when you switch that on as well |
 
 No location, no access to all your files.
 
 ## What goes over the network
 
-Only connections between your own devices, in your own network. Nothing goes to the makers of this app or to anyone else.
+Only connections between your own devices, in your own network, with one exception: the look for updates at GitHub, if you ask for it. Nothing goes to the makers of this app.
 
 - **Between phone and PC:** one TCP connection, TLS 1.3 only. Inside it: names of the devices, battery level, the files you send, and, if switched on, notifications, text messages and remote orders.
 - **To find each other:** mDNS, readable by everybody in the same network. It carries a tag made from the device's certificate, its address and port; no names.
 - **Handing over the app:** while its page is open, the PC offers the APK at a secret address over plain HTTP, because phones refuse self-made certificates. In a network you do not trust, use a cable instead.
+
+- **Looking for updates:** only when you press the button, or once a day if you switch that on (off at first). It asks the page of this project's releases on GitHub over HTTPS. Nothing about you or your devices is sent, but GitHub sees your network's address, as with every web page.
 
 What stays on the PC: your devices and their last addresses, settings, the names of files sent and received, and the PC's own key, in `~/.local/share/io.github.killroy2nd.PCInterlink` and `~/.config/io.github.killroy2nd.PCInterlink`. Notifications, text messages and copied text are not stored by this app, they are only in its memory while it runs; your desktop may keep notifications in its own list. One line about the state ("2 devices connected", never a name) goes into `~/.local/share/pc-suite/status/connect.json` while the window is open, for a launcher or panel that wants to show it.
 
@@ -123,13 +127,21 @@ The PC checks the switches for remote and power itself. A phone can only name on
 
 ## Known limits
 
-- On a real phone only linking, connecting and sending a picture to the PC have been tried, with one phone and one PC. Not yet tried there: everything else, and how well the line survives its sleep.
+- On a real phone these have been tried: linking, dragging a file from the PC, receiving files on both sides, the PC's volume, and installing a newer app over the older one. Not yet tried there: everything else, the update button among it, and how well the line survives its sleep.
 - On the PC only tested with a pretend desktop: the real question for remote control, real players, real turning off.
 - Text messages have only been tried with a pretend phone so far. Each answer costs what a text costs; the phone sends at most 20 in ten minutes this way. Your PC also sees codes that arrive by SMS: leave it off if you do not want that.
 - No clipboard that follows by itself, no connection from outside your home.
 - Android hides some notifications, such as one-time codes, from apps like this one.
 - Some phone makers stop background apps whatever the settings say.
 - The PC program is built and tested on x86-64 only. No Flatpak yet, not on F-Droid, no Windows version.
+
+## Updates
+
+- **PC:** Settings, “Look for updates”. It loads the finished program for x86-64 from the newest [release](https://github.com/Killroy2nd/pc-interlink/releases), compares its checksum, tries it out beside the one in use and only then changes over. If the new one does not come up, the old one comes back. This works for the copy that `./install.sh` puts into your app menu. If you run the program straight from the source, use `git pull` and `./install.sh`.
+- **Phone:** Settings, “Updates”: from the linked PC if that has a newer app, or from the same release. The app compares checksum, version and signature, then Android asks you. Nothing is installed without your yes.
+- The checksums lie on the same page as the files. They find damage, not somebody who got into the GitHub account. On the phone the signature protects against that, too; on the PC nothing does yet.
+- **The app you built yourself and the one from the release have different signatures.** Android does not put one over the other: remove the app once, install the other, link again. Files it has received stay.
+- For a store such as F-Droid: `-Pstore` builds the app without the update button and without the permission to install apps.
 
 ## And KDE Connect?
 

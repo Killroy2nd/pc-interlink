@@ -9,6 +9,9 @@ ID=$(sed -n 's/^id=//p' "$R/app.conf"); NAME=$(sed -n 's/^name=//p' "$R/app.conf
 E=$D/applications/$ID.desktop; I=$D/icons/hicolor/scalable/apps/$ID.svg
 if [ "$1" = --remove ]; then rm -fv "$E" "$I"; exit; fi
 [ -e "$R/out/HOLD" ] && { echo "out/HOLD: the copy in the menu stays as it is"; exit 0; }
+have=$(sed -n 's/^version=//p' "$R/out/app/app.conf" 2> /dev/null); mine=$(sed -n 's/^version=//p' "$R/app.conf")
+if [ "$1" = --ready ] && [ -n "$have" ] && [ "$have" != "$mine" ] && [ "$(printf '%s\n%s\n' "$have" "$mine" | sort -V | tail -1)" = "$have" ]; then
+  echo "The copy in use is version $have, newer than this folder's $mine. It stays."; exit 0; fi
 set -e
 B=$R/pc/window/pcinterlinkd; [ -x "$B" ] || B=$R/pc/target/release/pcinterlinkd # the first: a finished package
 [ "$1" = --ready ] || "$R/dev/run.sh" cargo build --release --manifest-path "$R/pc/Cargo.toml"

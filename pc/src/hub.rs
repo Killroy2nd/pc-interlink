@@ -298,6 +298,7 @@ impl Hub {
         let o = self.look(|s| s.peer(&p.hex()).cloned()).unwrap_or_default();
         v["want"] = json!({"notes": o.notes, "texts": o.texts});
         v["may"] = json!({"control": o.may_control, "power": o.may_power});
+        v["app"] = json!({"version": crate::app("version"), "phone": self.phone_app().map(|a| a.version)});
         v
     }
     pub fn paired(&self) -> Vec<Fp> {
@@ -551,12 +552,17 @@ impl Hub {
     // ---- files ----
 
     pub fn send(&self, p: Fp, path: &Path) -> io::Result<Out> {
+        self.send_as(p, path, None)
+    }
+    /// `app`: the phone's own app, under this name
+    pub fn send_as(&self, p: Fp, path: &Path, app: Option<String>) -> io::Result<Out> {
         let (size, mtime) = outbox::look_at(path)?;
         let o = Out {
             id: hex::encode(pairing::random::<16>()),
             peer: p.hex(),
             path: std::path::absolute(path)?,
-            name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            app: app.is_some(),
+            name: app.unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             size,
             mtime,
             tries: 0,
@@ -682,12 +688,12 @@ impl Hub {
             let why = rt.why.lock().unwrap().as_ref().map(|w| w.word());
             let state = if rt.live.lock().unwrap().is_some() { "on" } else if !p.line || why.is_some_and(|w| w != "replaced" && w != "closed") { "off" } else { "trying" };
             let x = rt.extras.lock().unwrap();
-            json!({"v": x.version, "keep": p.keep, "until": p.until, "notes_on": p.notes, "texts_on": p.texts, "texts": x.texts, "may_control": p.may_control, "may_power": p.may_power, "battery": x.battery.map(|b| json!({"pct": b.0, "charging": b.1})), "notes": x.notes,
+            json!({"v": x.version, "app": x.app, "app_state": x.app_state, "keep": p.keep, "until": p.until, "notes_on": p.notes, "texts_on": p.texts, "texts": x.texts, "may_control": p.may_control, "may_power": p.may_power, "battery": x.battery.map(|b| json!({"pct": b.0, "charging": b.1})), "notes": x.notes,
                 "fp": p.fp, "name": p.name, "kind": p.kind, "pic": p.pic, "line": p.line, "state": state, "why": why,
                 "folder": p.folder.clone().unwrap_or_else(|| self.cfg.downloads.join(names::clean(&p.name))), "addrs": p.addrs})
         }).collect();
         let unsaved = self.store.lock().unwrap().unsaved;
-        self.look(|s| json!({"version": crate::app("version"), "me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
+        self.look(|s| json!({"version": crate::app("version"), "phone_app": s.phone_app.as_ref().map(|a| &a.version), "me": {"fp": self.me.fp.hex(), "name": s.name, "kind": s.kind, "pic": s.pic, "port": self.port()},
             "peers": peers, "outs": s.outs, "ins": s.ins, "past": s.past, "log": s.log, "unsaved": unsaved, "remote": self.remote_status()}))
     }
 }

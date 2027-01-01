@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         if (Far.keys == null || Link.ringing || Link.pairing != null) return super.dispatchKeyEvent(e)
         return if (e.action == android.view.KeyEvent.ACTION_DOWN) Far.key(up) else true
     }
-    override fun onResume() { super.onResume(); Setup.back() }
+    override fun onResume() { super.onResume(); Setup.back(); Updates.back(); Updates.daily() }
     override fun onStop() { super.onStop(); Link.seen(false) }
 }
 

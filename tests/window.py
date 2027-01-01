@@ -276,6 +276,36 @@ try:
     until('restart after it', lambda: kills, 30); pc.slow(0); check('the file is there', any(x['name'] == 'long.bin' and x['ok'] for x in pc.status()['past'])); run(1.5); check('only once', len(kills) == 1 and kills[0][0] == pc.proc.pid)
     A.os.kill, c.version, c.program = real, was, prog
     app.show_page('settings'); check('the version in the settings', has(A.APP['name'] + ' ' + A.APP['version']))
+    # ---- a newer phone app for a linked phone
+    def hello(app): phone.ask('say', peer=pc.fp_, msg={'t': 'hello', 'v': 1, 'name': 'Pocket', 'kind': 'phone', 'pic': 'phone', 'port': phone.port, **({'app': app} if app else {})}); run(.4)
+    ap = '/mnt/next.apk'; open(ap, 'wb').write(os.urandom(2_000_000)); c = app.win.c; M = A.APP['version']; later = '9' + M[1:]; fp = phone.fp_[:8]; real_up = A.release.why_not
+    c.do('phone_app', path='', version=''); hello({'version': M, 'own': True}); until('says honestly that there is none', lambda: has(f'Pocket has version {M}', 'No newer app for it on this PC')); app.win._layer('toast', None); shot('35-updates'); problems('updates')
+    hello({'version': later, 'own': True}); until('phone is newer', lambda: has(f'newer than this PC’s {M}'))
+    hello({'version': '0.1.2', 'own': True}); c.do('phone_app', path=ap, version=M); until('a newer app', lambda: has('New app for Pocket', 'Version ' + M)); app.win._layer('toast', None); shot('36-app-for-phone'); problems('app for the phone')
+    check('the phone is told', pc.status()['phone_app'] == M); click('go-home'); check('also on the first page', has('New app for Pocket')); app.win._layer('toast', None); shot('37-app-home'); problems('app on the first page'); click('app-later-' + fp); check('later', not has('New app for Pocket'))
+    app.show_page('settings'); click('app-send-' + fp); until('handed over', lambda: any(x['name'] == f'PC-Interlink-{M}.apk' and x['ok'] for x in phone.status()['past']))
+    for st, t in (('ready', 'Say yes there'), ('key', 'another signature'), ('refused', 'not installed'), ('broken', 'damaged')): phone.ask('say', peer=pc.fp_, msg={'t': 'app_state', 'version': M, 'state': st}); until('phone answers ' + st, lambda: has(t))
+    n = len(phone.status()['past']); phone.ask('say', peer=pc.fp_, msg={'t': 'app_get'}); until('the phone asks for it', lambda: len(phone.status()['past']) == n + 1)
+    open(ap, 'ab').write(b'x'); run(1.1); phone.ask('say', peer=pc.fp_, msg={'t': 'app_get'}); run(1); check('a file that changed is not handed on', len(phone.status()['past']) == n + 1)
+    c.do('phone_app', path=ap, version=M); app.win.gave.clear(); hello(None); until('an older app without this', lambda: has('It goes there as a file')); click('app-send-' + fp); until('tells how to open it', lambda: has('Open it there')); c.do('phone_app', path='', version='')
+    for bad_ in ('1.2', 'x', '1.2.3;'): c.do('phone_app', path=ap, version=bad_); run(.2); check('no such version', pc.status()['phone_app'] is None)
+    # ---- a newer version of this program
+    L, LO, SW = A.release.look, A.release.load, A.release.swap; gate = []
+    def no(m): raise A.release.No(m)
+    check('this copy runs from its source', 'git pull' in (real_up() or '')); A.release.look = lambda v: None; click('up-look'); until('nothing newer', lambda: has('No newer version yet'))
+    A.release.look = lambda v: no('GitHub cannot be reached. Is this PC online?'); click('up-look'); until('no network', lambda: has('GitHub cannot be reached'))
+    A.release.look = lambda v: {'version': later, 'news': 'New\n• Brightness has a button of its own\n• Updates'}; click('up-look'); until('something newer', lambda: has(f'Version {later} is there', 'button of its own', 'git pull')); check('no button where it cannot work', not app.win.find('do-up-go'))
+    A.release.why_not = lambda: None; app.win.draw(True); app.win._layer('toast', None); shot('38-update'); problems('update')
+    def slow(v, mine, say, stop):
+        for i in range(400):
+            if stop(): no('Stopped. Nothing was changed.')
+            if gate: return
+            say('Loading', .42); time.sleep(.05)
+    A.release.load = slow; click('up-go'); until('on its way', lambda: has('Loading …')); run(.5); app.win._layer('toast', None); shot('39-update-loading'); click('up-stop'); until('stopped', lambda: has('Stopped. Nothing was changed.'))
+    A.release.swap = lambda: gate.append('swapped') or no('The new version could not be put in place. The one in use stays.'); click('up-look'); until('again', lambda: app.win.find('do-up-go')); app.win.moving['x'] = {'id': 'x', 'in': True, 'peer': '', 'name': 'x', 'size': 1, 'at': 0, 't': 0}; gate.append('through'); click('up-go'); until('waits for files', lambda: has('Ready. It goes on when')); check('not yet', gate == ['through'])
+    app.win.moving.pop('x'); until('then it goes on', lambda: has('could not be put in place')); check('swapped once', gate == ['through', 'swapped'])
+    asked = []; A.release.look = lambda v: asked.append(1); app.win.prefs['looked'] = 0; run(1.5); check('never by itself', not asked); click('up-daily'); until('once a day, if wanted', lambda: asked); run(2); check('only once', len(asked) == 1); click('up-daily')
+    A.release.look, A.release.load, A.release.swap, A.release.why_not = L, LO, SW, real_up; app.win.up['st'] = ''
     # ---- first steps
     app.show_page('settings'); click('first-steps'); steps = json.load(open(ROOT + '/shared/first-steps.json')); check('first steps, all of them', has('First steps', *[x['title'] for x in steps])); shot('34-first-steps'); problems('first steps'); click('close'); check('closed', not has(steps[0]['title']))
     # ---- background program dies, window lives
@@ -295,6 +325,26 @@ try:
     w = alone(); until('brings its background program', there); run(1); w.terminate(); w.wait(10); until('and ends it', lambda: not there())
     f = S + '/config/' + A.APP['id'] + '/window.json'; v = json.load(open(f)); v['stay'] = True; open(f, 'w').write(json.dumps(v))
     w = alone(); until('again', there); run(1); w.terminate(); w.wait(10); run(1); check('stays when the user wants it', there())
+    # ---- the swap itself, with the real window: the new one comes up, or the old one comes back
+    import shutil
+    M = A.APP['version']; N = '9' + M[1:]; X = S + '/three'; out = X + '/out'; env = {**os.environ, 'XDG_RUNTIME_DIR': S + '/run', 'XDG_CONFIG_HOME': X + '/config', 'XDG_DATA_HOME': X + '/data', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/none'}; env.pop('PCINTERLINKD', None)
+    def tree(to, v, break_=False):
+        shutil.copytree(ROOT + '/pc/window', to + '/pc/window', ignore=shutil.ignore_patterns('pictures', '__pycache__', 'pcinterlinkd')); shutil.copytree(ROOT + '/shared', to + '/shared')
+        t = open(ROOT + '/app.conf').read(); open(to + '/app.conf', 'w').write(t.replace('version=' + M, 'version=' + v)); b = open(net.PC_BIN, 'rb').read(); d = to + '/pc/window/pcinterlinkd'; open(d, 'wb').write(b.replace(b'version=' + M.encode(), b'version=' + v.encode())); os.chmod(d, 0o755)
+        if break_: f = to + '/pc/window/app.py'; t = open(f).read(); open(f, 'w').write(t.replace('def main():\n', 'def main():\n    sys.exit(3)\n'))
+    def version():
+        import socket as so
+        c = so.socket(so.AF_UNIX); c.settimeout(5); c.connect(sock); c.sendall(b'{"do": "status"}\n'); v = json.loads(c.makefile().readline())['is']['version']; c.close(); return v
+    def windows(): return [int(p) for p in os.listdir('/proc') if p.isdigit() and (lambda b: b'app.py' in b and out.encode() in b)(open(f'/proc/{p}/cmdline', 'rb').read())]
+    import signal
+    subprocess.run(['pkill', '-f', 'pcinterlinkd --for-window']); until('nothing runs', lambda: not there())
+    tree(out + '/app', M); first = subprocess.Popen([sys.executable, out + '/app/pc/window/app.py'], env=env, stderr=subprocess.DEVNULL); until('the old one runs', lambda: there() and version() == M, 20); run(1)
+    def swap(v, break_):
+        tree(out + '/app.new', v, break_); p = subprocess.Popen([sys.executable, '-c', f'import os, sys; sys.path.insert(0, {out + "/app/pc/window"!r}); import release; os.getpid = lambda: {windows()[0]}; release.swap()'], env=env); p.wait(); os.kill(windows()[0], signal.SIGTERM)
+    conf = lambda: A.release.conf(out + '/app/app.conf')['version']
+    swap(N, False); until('the new one is up', lambda: there() and version() == N and conf() == N and windows(), 30); until('the old copy is gone', lambda: sorted(os.listdir(out)) == ['app'], 20); first.wait()
+    swap(N, True); until('one that does not come up goes, the old one is back', lambda: there() and conf() == N and 'sys.exit(3)' not in open(out + '/app/pc/window/app.py').read() and sorted(os.listdir(out)) == ['app'] and windows(), 40)
+    check('told so', b'--update-failed' in open(f'/proc/{windows()[0]}/cmdline', 'rb').read()); os.kill(windows()[0], signal.SIGTERM); run(1)
 except Exception:
     import traceback; traceback.print_exc(); bad.append('stopped'); shot('fail-stop'); print(words()[:1500])
 finally: weston.kill(); bus.kill()

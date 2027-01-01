@@ -1,15 +1,18 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Packs the finished PC app (x86-64) for people without Rust: out/release/pc-interlink-VERSION-linux-x86_64.tar.gz
-# and its checksum. It only makes the files; it uploads nothing and makes no release. Without the phone app: that one
-# needs a signing key of its own. In the unpacked folder ./install.sh does the rest.
+# Makes the files of a release in out/release: pc-interlink-linux-x86_64.tar.gz (the finished PC app for people without
+# Rust; in the unpacked folder ./install.sh does the rest), pc-interlink.apk if a key for signing is given, and SHA256SUMS.
+# The update buttons look for exactly these names in the newest release, tagged vVERSION; it must not be marked "pre-release".
+# It uploads nothing and makes no release.
+#   PCINTERLINK_KEY_FILE, PCINTERLINK_KEY_PASSWORD, PCINTERLINK_KEY_ALIAS   from the environment, never written down
+#   PCINTERLINK_KEY_ALIAS_PASSWORD                                          only if it differs
 set -e
 R=$(dirname "$(dirname "$(readlink -f "$0")")"); cd "$R"
 GLIBC=2.39 # the newest the program may ask for. GTK 4.16, which the window needs, is never found with an older one
 [ "$(uname -m)" = x86_64 ] || { echo "only on x86-64"; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "first commit what is changed here"; exit 1; }
 command -v objdump > /dev/null || { echo "needs objdump (binutils)"; exit 1; }
-python3 dev/app-version.py; V=$(sed -n 's/^version=//p' app.conf); NAME=pc-interlink-$V-linux-x86_64
+python3 dev/app-version.py; V=$(sed -n 's/^version=//p' app.conf); NAME=pc-interlink-linux-x86_64
 O=$R/out/release; T=$O/build; P=$O/$NAME; S=$O/src; rm -rf "$P" "$S"; mkdir -p "$P" "$S"
 git archive HEAD | tar -x -C "$S" # exactly the commit, whatever happens in the work folder meanwhile
 C=${CARGO_HOME:-$HOME/.cargo}; U=${RUSTUP_HOME:-$HOME/.rustup}; [ -d "$R/tools/cargo" ] && C=$R/tools/cargo && U=$R/tools/rustup
@@ -47,5 +50,11 @@ sed -Ei 's#(\]\(|src=")(\.\./)?pictures/#\1https://github.com/Killroy2nd/pc-inte
 # our own files were checked when they were published; the addresses in the licence texts belong to their authors and stay
 if grep -rqF -e "$HOME" -e "$(readlink -f "$HOME")" "$P"; then echo "folders of this PC are in the package"; exit 1; fi
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$O" -c "$NAME" | gzip -n9 > "$P.tar.gz"
-rm -rf "$P" "$S"; cd "$O"; sha256sum "$NAME.tar.gz" | tee "$NAME.tar.gz.sha256"; ls -l "$NAME.tar.gz"
+rm -rf "$P" "$S"; cd "$O"; rm -f pc-interlink.apk SHA256SUMS; FILES=$NAME.tar.gz
+if [ -n "$PCINTERLINK_KEY_FILE" ]; then
+  "$R/dev/gradle.sh" :app:assembleTrial > "$O/apk.txt" 2>&1 || { echo "the phone app was not built, see out/release/apk.txt"; exit 1; }
+  cp "$R/phone/app/build/outputs/apk/trial/app-trial.apk" pc-interlink.apk; FILES="$FILES pc-interlink.apk"
+  [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True; import release; print(release.look_in("pc-interlink.apk")["version"])' "$R/pc/window")" = "$V" ] || { echo "the phone app has another version"; exit 1; }
+else echo "no key given: without the phone app"; fi
+sha256sum $FILES | tee SHA256SUMS; ls -l $FILES
 echo "needs glibc $N. Not uploaded: a release is made by hand."

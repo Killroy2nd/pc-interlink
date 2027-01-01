@@ -19,6 +19,10 @@ pub struct Extras {
     pub notes: Vec<Value>,
     /// the version both sides of the line speak; 0: no hello yet
     pub version: u64,
+    /// what the phone says about its own app: {version, own}; own: it can renew itself
+    pub app: Option<Value>,
+    /// what became of an app it was given
+    pub app_state: Option<Value>,
     /// the list of conversations, newest first; None: nothing heard yet
     pub texts: Option<Value>,
 }
@@ -35,6 +39,11 @@ pub fn agreed(v: &Value) -> u64 {
 fn short(v: &Value, k: &str, max: usize) -> String {
     let s: String = v[k].as_str().unwrap_or("").chars().filter(|c| !c.is_control() || *c == '\n').collect();
     cut(&s, max).into()
+}
+
+/// "1.2.3", or nothing
+fn version(v: &Value, k: &str) -> String {
+    v[k].as_str().filter(|s| s.len() <= 12 && s.split('.').count() == 3 && s.split('.').all(|n| n.parse::<u16>().is_ok())).unwrap_or("").into()
 }
 
 fn word(v: &Value, k: &str) -> String {
@@ -109,12 +118,50 @@ impl Hub {
                 }
                 self.event(json!({"ev": "note", "peer": peer, "old": v["old"] == true, "note": n}));
             }
+            // the phone's person pressed "Update" there; it gets the app this PC has, and nothing else starts here
+            "app_get" => {
+                let _ = self.send_app(p);
+            }
+            "app_state" => {
+                let s = json!({"version": version(&v, "version"), "state": word(&v, "state")});
+                rt.extras.lock().unwrap().app_state = Some(s);
+                self.event(json!({"ev": "app_state", "peer": peer}));
+            }
             "note_gone" => {
                 rt.extras.lock().unwrap().notes.retain(|x| x["id"] != v["id"]);
                 self.event(json!({"ev": "note_gone", "peer": peer, "id": v["id"]}));
             }
             _ => self.event(json!({"ev": "msg", "peer": peer, "msg": v})),
         }
+    }
+
+    /// The phone app this PC can hand on, if the file is still the one that was looked at.
+    pub fn phone_app(&self) -> Option<crate::store::PhoneApp> {
+        self.look(|s| s.phone_app.clone()).filter(|a| crate::outbox::look_at(&a.path).is_ok_and(|x| x == (a.size, a.mtime)))
+    }
+    /// The window found it, looked inside and says its version.
+    pub fn have_app(&self, path: &std::path::Path, v: &Value) -> bool {
+        let version = version(v, "version");
+        let new = match crate::outbox::look_at(path) {
+            Ok((size, mtime)) if path.is_absolute() && !version.is_empty() => Some(crate::store::PhoneApp { path: path.into(), version, size, mtime }),
+            _ => None,
+        };
+        let there = new.is_some();
+        if self.look(|s| s.phone_app != new) {
+            self.change(|s| s.phone_app = new);
+            self.introduce();
+        }
+        there
+    }
+    /// One that cannot renew itself (an older one, or from a store) keeps it as a usual file, for a person to open.
+    pub fn send_app(&self, p: Fp) -> Result<String, String> {
+        let a = self.phone_app().ok_or("missing")?;
+        let fp = p.hex();
+        if let Some(o) = self.look(|s| s.outs.iter().find(|o| o.peer == fp && o.path == a.path && o.problem.is_none()).cloned()) {
+            return Ok(o.id); // on its way already
+        }
+        self.rt(p).extras.lock().unwrap().app_state = None;
+        self.send_as(p, &a.path, Some(format!("PC-Interlink-{}.apk", a.version))).map(|o| o.id).map_err(|e| e.to_string())
     }
 
     /// Tells all connected devices who we are now.
@@ -130,7 +177,16 @@ impl Hub {
 
     /// What a hello says about the other side: its name, its wishes.
     pub fn introduced(&self, p: Fp, hello: &Value) {
-        self.rt(p).extras.lock().unwrap().version = agreed(&hello["v"]);
+        {
+            let rt = self.rt(p);
+            let mut x = rt.extras.lock().unwrap();
+            x.version = agreed(&hello["v"]);
+            let app = hello["app"].is_object().then(|| json!({"version": version(&hello["app"], "version"), "own": hello["app"]["own"] == true}));
+            if app != x.app {
+                x.app_state = None
+            }
+            x.app = app;
+        }
         let fp = p.hex();
         let n = crate::pairing::peer_from(hello, p, None);
         let mut pending = None;

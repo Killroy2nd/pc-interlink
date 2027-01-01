@@ -31,6 +31,8 @@ interface Shelf {
     fun read(ref: String): InputStream
     /** Room for a new file from this device; gives back the word under which [open] finds it again. */
     fun begin(peer: Peer, id: String, name: String): String
+    /** The same for a newer copy of this very app: apart from all other files. null: it is a file like any other. */
+    fun beginApp(peer: Peer, id: String): String? = null
     /** null: it is not there any more. */
     fun open(part: String): Part?
     fun free(part: String): Long

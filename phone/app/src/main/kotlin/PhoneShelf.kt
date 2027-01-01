@@ -100,7 +100,12 @@ class PhoneShelf(private val c: Context) : Shelf {
         (u ?: throw Trouble("folder")).toString()
     }
 
+    // a newer copy of this app lies in our own storage, where no other app can change it; see Updates
+    private val own by lazy { DiskShelf(Updates.dir.toPath(), Updates.dir.toPath()) }
+    override fun beginApp(peer: Peer, id: String): String = plain { Updates.dir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }; File(Updates.dir, "$id.part").apply { createNewFile() }.path }
+
     override fun open(part: String): Part? {
+        if (part.startsWith("/")) return own.open(part)
         val u = Uri.parse(part)
         val fd: ParcelFileDescriptor = try { r.openFileDescriptor(u, "rw") ?: return null } catch (e: FileNotFoundException) { return null } catch (e: Exception) { throw Trouble(why(e)) }
         val out = FileOutputStream(fd.fileDescriptor).channel; val read = FileInputStream(fd.fileDescriptor).channel
@@ -117,7 +122,7 @@ class PhoneShelf(private val c: Context) : Shelf {
         }
     }
     /** Not every place can say it; then the writing itself will tell. */
-    override fun free(part: String): Long = try { r.openFileDescriptor(Uri.parse(part), "r")!!.use { f -> val s: android.system.StructStatVfs? = Os.fstatvfs(f.fileDescriptor); s?.let { it.f_bavail * it.f_frsize } ?: Long.MAX_VALUE } } catch (_: Exception) { Long.MAX_VALUE }
+    override fun free(part: String): Long = if (part.startsWith("/")) own.free(part) else try { r.openFileDescriptor(Uri.parse(part), "r")!!.use { f -> val s: android.system.StructStatVfs? = Os.fstatvfs(f.fileDescriptor); s?.let { it.f_bavail * it.f_frsize } ?: Long.MAX_VALUE } } catch (_: Exception) { Long.MAX_VALUE }
 
     /** For people: "Download/Workbench". */
     fun folderWords(folder: String?, name: String): String = if (folder == null) "Download/" + Names.clean(name) else treeWords(DocumentsContract.getTreeDocumentId(Uri.parse(folder)))
@@ -126,6 +131,7 @@ class PhoneShelf(private val c: Context) : Shelf {
         DocumentsContract.getDocumentId(u).substringBeforeLast('/', "").let { if (it.isEmpty()) treeWords(DocumentsContract.getTreeDocumentId(u)) else treeWords(it) })
 
     override fun place(part: String, name: String, about: (String) -> Unit): Placed = plain {
+        if (part.startsWith("/")) { val to = Updates.file; about(to.path); to.delete(); if (!File(part).renameTo(to)) throw Trouble("folder"); return@plain Placed(to.path, name, UPDATES) }
         val u = Uri.parse(part)
         if (isMedia(u)) {
             about(part)
@@ -138,7 +144,7 @@ class PhoneShelf(private val c: Context) : Shelf {
             words(to, row(to) ?: throw Trouble("folder"))
         }
     }
-    override fun placed(part: String, ref: String, size: Long): Placed? = try {
+    override fun placed(part: String, ref: String, size: Long): Placed? = if (ref.startsWith("/")) File(ref).takeIf { it.length() == size && !(part.isNotEmpty() && File(part).exists()) }?.let { Placed(ref, "PC-Interlink.apk", UPDATES) } else try {
         val u = Uri.parse(ref)
         if (isMedia(u) || part.isEmpty()) row(u)?.takeIf { !it.pending && it.size == size }?.let { words(u, it) }
         else if (row(Uri.parse(part)) != null) null
@@ -147,5 +153,6 @@ class PhoneShelf(private val c: Context) : Shelf {
             (1..50).firstNotNullOfOrNull { n -> val w = DocumentsContract.buildDocumentUriUsingTree(d, if (at.isEmpty()) Names.nth(name, n) else "$at/" + Names.nth(name, n)); row(w)?.takeIf { it.size == size }?.let { words(w, it) } }
         }
     } catch (_: Exception) { null }
-    override fun drop(part: String) { try { Uri.parse(part).let { if (isMedia(it)) r.delete(it, null, null) else DocumentsContract.deleteDocument(r, it) } } catch (_: Exception) { } }
+    private val UPDATES get() = c.getString(R.string.app_name) + ", Updates"
+    override fun drop(part: String) { if (part.startsWith("/")) own.drop(part) else try { Uri.parse(part).let { if (isMedia(it)) r.delete(it, null, null) else DocumentsContract.deleteDocument(r, it) } } catch (_: Exception) { } }
 }

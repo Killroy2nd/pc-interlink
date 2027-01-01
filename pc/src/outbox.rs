@@ -158,7 +158,7 @@ impl Outbox {
         let mut f = File::open(&job.path).map_err(here)?;
         let id = parse_id(&job.id).ok_or(End::Here("missing"))?;
         // through the same queue as the pieces: an offer that overtakes the last pieces of a broken attempt would mix the two
-        let offer = Frame::Msg(json!({"t": "offer", "id": job.id, "name": job.name, "size": job.size}));
+        let offer = Frame::Msg(json!({"t": "offer", "id": job.id, "name": job.name, "size": job.size, "app": job.app}));
         self.pieces.send(offer).await.map_err(|_| End::Lost)?;
         let from = loop {
             let Some(v) = self.reply(&job.id).await? else { return Ok(End::Gone) };

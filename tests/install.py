@@ -49,3 +49,14 @@ if os.getuid():
     code, out, menu = system('debian', gi=True, gtk='4.18', adw=True)(); assert (code, menu) == (0, 'MENU --ready') and 'Rust' not in out, 'a finished package'
     print('all good')
 shutil.rmtree(T)
+# ---- an older package leaves a newer copy, which an update brought, as it is
+T = tempfile.mkdtemp(); S = T + '/pkg'
+for d in ('dev', 'pc/window', 'shared', 'out/app'): os.makedirs(f'{S}/{d}')
+shutil.copy(ROOT + '/dev/menu.sh', S + '/dev')
+for f in ('a.py', 'style.css', 'icon.svg', 'pcinterlinkd'): open(f'{S}/pc/window/{f}', 'w').close()
+os.chmod(S + '/pc/window/pcinterlinkd', 0o755)
+for have, mine, after in (('1.10.0', '1.9.0', '1.10.0'), ('1.9.0', '1.10.0', '1.10.0'), ('1.9.0', '1.9.0', '1.9.0')):
+    for f, v in (('out/app/app.conf', have), ('app.conf', mine)): open(f'{S}/{f}', 'w').write(f'id=org.example.Try\nname=Try\nversion={v}\n')
+    r = subprocess.run([S + '/dev/menu.sh', '--ready'], capture_output=True, text=True, env={'PATH': os.environ['PATH'], 'HOME': T}); assert r.returncode == 0, r.stderr
+    assert f'version={after}\n' in open(S + '/out/app/app.conf').read() and ('It stays' in r.stdout) == (have == '1.10.0'), r.stdout
+shutil.rmtree(T); print('all good, menu too')
